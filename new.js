@@ -1,0 +1,756 @@
+chrome.storage.local.get(["a11yEnabled"], (res) => {
+  if (!res.a11yEnabled) return;
+
+  window.addEventListener("load", () => {
+    setTimeout(initAccessibilityScanner, 1500);
+  });
+});
+function initAccessibilityScanner() {
+  (function () {
+    if (document.getElementById("a11y-panel")) return;
+
+    let issues = [];
+    let axeResults = null;
+
+    // ─── WCAG ISSUE DEFINITIONS ────────────────────────────────────────────────
+    const ISSUES = {
+      // PERCEIVABLE
+      IMG_ALT: {
+        wcag: "1.1.1", principle: "Perceivable", severity: "critical",
+        title: "Image missing alt attribute",
+        why: "Screen readers announce images by filename if alt is absent.",
+        fix: 'Add alt="description" or alt="" for decorative images.',
+        code: '<img src="photo.jpg" alt="Team celebrating product launch">'
+      },
+      IMG_ALT_FILENAME: {
+        wcag: "1.1.1", principle: "Perceivable", severity: "moderate",
+        title: "Alt text looks like a filename",
+        why: "Alt text like 'img_001.png' gives no useful information.",
+        fix: "Replace with a meaningful description of the image.",
+        code: '<img src="img_001.png" alt="Bar chart showing Q3 revenue growth">'
+      },
+      VIDEO_CAPTIONS: {
+        wcag: "1.2.2", principle: "Perceivable", severity: "critical",
+        title: "Video missing captions track",
+        why: "Deaf users cannot access audio content without captions.",
+        fix: "Add a <track kind='captions'> element inside <video>.",
+        code: '<video>\n  <track kind="captions" src="captions.vtt" srclang="en">\n</video>'
+      },
+      AUDIO_TRANSCRIPT: {
+        wcag: "1.2.1", principle: "Perceivable", severity: "moderate",
+        title: "Audio element without transcript link",
+        why: "Audio-only content needs a text alternative nearby.",
+        fix: "Add a visible link to a transcript near the audio element.",
+        code: '<audio src="talk.mp3"></audio>\n<a href="transcript.html">Read transcript</a>'
+      },
+      COLOR_CONTRAST: {
+        wcag: "1.4.3", principle: "Perceivable", severity: "moderate",
+        title: "Insufficient colour contrast",
+        why: "Low contrast text is unreadable for users with low vision.",
+        fix: "Ensure text-to-background contrast >= 4.5:1 (3:1 for large text).",
+        code: "/* Good: black on white = 21:1 */\ncolor: #000;\nbackground: #fff;"
+      },
+      NO_TEXT_RESIZE: {
+        wcag: "1.4.4", principle: "Perceivable", severity: "moderate",
+        title: "Font size set in px (may block text resize)",
+        why: "Users who set large browser fonts cannot override pixel sizes.",
+        fix: "Use rem or em units for font sizes.",
+        code: "body { font-size: 1rem; } /* scales with browser preference */"
+      },
+
+      // OPERABLE
+      SKIP_LINK: {
+        wcag: "2.4.1", principle: "Operable", severity: "moderate",
+        title: "No skip navigation link",
+        why: "Keyboard users must tab through all nav links on every page.",
+        fix: "Add a visually-hidden skip link as the first focusable element.",
+        code: '<a href="#main" class="skip-link">Skip to main content</a>'
+      },
+      KEYBOARD_INACCESSIBLE: {
+        wcag: "2.1.1", principle: "Operable", severity: "critical",
+        title: "Interactive element not keyboard accessible",
+        why: "Keyboard and switch users cannot activate this element.",
+        fix: "Use <button> or add tabindex='0' and a keydown handler.",
+        code: '<div role="button" tabindex="0"\n  onclick="fn()" onkeydown="if(event.key===\'Enter\'||event.key===\' \')fn()">'
+      },
+      TABINDEX_POSITIVE: {
+        wcag: "2.4.3", principle: "Operable", severity: "moderate",
+        title: "Positive tabindex breaks tab order",
+        why: "tabindex > 0 creates a confusing custom tab order.",
+        fix: "Remove positive tabindex values; use DOM order instead.",
+        code: '<!-- Use tabindex="0" or tabindex="-1" only -->'
+      },
+      FOCUS_VISIBLE: {
+        wcag: "2.4.7", principle: "Operable", severity: "moderate",
+        title: "Focus indicator may be invisible",
+        why: "Keyboard users cannot see which element is focused.",
+        fix: "Never use outline:none without a custom visible focus style.",
+        code: ':focus-visible {\n  outline: 3px solid #005fcc;\n  outline-offset: 2px;\n}'
+      },
+      AUTOPLAY: {
+        wcag: "2.2.2", principle: "Operable", severity: "moderate",
+        title: "Media autoplays",
+        why: "Autoplaying content is distracting and can disorient screen reader users.",
+        fix: "Remove autoplay or provide a pause mechanism within 3 seconds.",
+        code: '<video controls src="video.mp4"></video>'
+      },
+
+      // UNDERSTANDABLE
+      LANG_MISSING: {
+        wcag: "3.1.1", principle: "Understandable", severity: "critical",
+        title: "Page missing lang attribute",
+        why: "Screen readers cannot select the correct language profile.",
+        fix: 'Add lang to the <html> element.',
+        code: '<html lang="en">'
+      },
+      INPUT_LABEL: {
+        wcag: "1.3.1", principle: "Perceivable", severity: "critical",
+        title: "Form input missing label",
+        why: "Unlabelled inputs are invisible to screen readers.",
+        fix: "Use <label for>, aria-label, or aria-labelledby.",
+        code: '<label for="email">Email</label>\n<input id="email" type="email">'
+      },
+      INPUT_AUTOCOMPLETE: {
+        wcag: "1.3.5", principle: "Perceivable", severity: "moderate",
+        title: "Personal data input missing autocomplete",
+        why: "Users with cognitive disabilities benefit from autofill.",
+        fix: "Add an appropriate autocomplete attribute.",
+        code: '<input type="email" autocomplete="email">\n<input type="tel" autocomplete="tel">'
+      },
+      BUTTON_NAME: {
+        wcag: "4.1.2", principle: "Robust", severity: "moderate",
+        title: "Button missing accessible name",
+        why: "Icon-only buttons have no accessible name for screen readers.",
+        fix: "Add visible text, aria-label, or aria-labelledby.",
+        code: '<button aria-label="Close dialog">\n  <svg aria-hidden="true">...</svg>\n</button>'
+      },
+      LINK_TEXT: {
+        wcag: "2.4.4", principle: "Operable", severity: "moderate",
+        title: "Link missing accessible text",
+        why: "Empty or icon-only links are meaningless to screen readers.",
+        fix: "Add visible text or aria-label describing the destination.",
+        code: '<a href="/report" aria-label="Download annual report PDF">Download</a>'
+      },
+      TITLE_MISSING: {
+        wcag: "2.4.2", principle: "Operable", severity: "moderate",
+        title: "Page missing <title>",
+        why: "Screen readers announce the page title on load.",
+        fix: "Add a descriptive <title> inside <head>.",
+        code: '<title>Product Dashboard - Acme Co</title>'
+      },
+      MISSING_ROLE: {
+        wcag: "4.1.2", principle: "Robust", severity: "moderate",
+        title: "Interactive element missing ARIA role",
+        why: "Screen readers cannot announce the purpose of this element.",
+        fix: "Add an appropriate role attribute.",
+        code: '<div role="button" tabindex="0">Click me</div>'
+      },
+
+      // ROBUST
+      DUPLICATE_ID: {
+        wcag: "4.1.1", principle: "Robust", severity: "critical",
+        title: "Duplicate ID on page",
+        why: "ARIA relationships (labelledby, describedby) break with duplicate IDs.",
+        fix: "Ensure every id attribute is unique across the entire page.",
+        code: '<!-- Each id must appear only once -->\n<input id="email-field">\n<label for="email-field">Email</label>'
+      },
+      INVALID_ARIA_ROLE: {
+        wcag: "4.1.2", principle: "Robust", severity: "critical",
+        title: "Invalid ARIA role",
+        why: "Unknown roles are ignored or misinterpreted by assistive technology.",
+        fix: "Use only valid WAI-ARIA roles from the specification.",
+        code: '<!-- Valid roles: button, dialog, navigation, main, etc. -->\n<div role="dialog">'
+      },
+      ARIA_REQUIRED_CHILD: {
+        wcag: "4.1.2", principle: "Robust", severity: "moderate",
+        title: "ARIA parent missing required child role",
+        why: "e.g. role='list' requires role='listitem' children.",
+        fix: "Ensure owned children have the correct role.",
+        code: '<ul role="list">\n  <li role="listitem">Item</li>\n</ul>'
+      },
+      NO_LANDMARK: {
+        wcag: "1.3.6", principle: "Perceivable", severity: "moderate",
+        title: "Page missing landmark regions",
+        why: "Screen reader users navigate by landmarks; without them they are lost.",
+        fix: "Add <main>, <nav>, <header>, and <footer> (or equivalent roles).",
+        code: '<header>...</header>\n<main id="main">...</main>\n<footer>...</footer>'
+      }
+    };
+
+    const VALID_ARIA_ROLES = new Set([
+      "alert","alertdialog","application","article","banner","button","cell","checkbox",
+      "columnheader","combobox","complementary","contentinfo","definition","dialog",
+      "directory","document","feed","figure","form","grid","gridcell","group","heading",
+      "img","link","list","listbox","listitem","log","main","marquee","math","menu",
+      "menubar","menuitem","menuitemcheckbox","menuitemradio","navigation","none",
+      "note","option","presentation","progressbar","radio","radiogroup","region",
+      "row","rowgroup","rowheader","scrollbar","search","searchbox","separator",
+      "slider","spinbutton","status","switch","tab","table","tablist","tabpanel",
+      "term","textbox","timer","toolbar","tooltip","tree","treegrid","treeitem"
+    ]);
+
+    const ARIA_REQUIRED_CHILDREN = {
+      list: ["listitem"], listbox: ["option"],
+      menu: ["menuitem","menuitemcheckbox","menuitemradio"],
+      menubar: ["menuitem","menuitemcheckbox","menuitemradio"],
+      radiogroup: ["radio"], tablist: ["tab"], tree: ["treeitem"],
+      treegrid: ["row"], grid: ["row"], table: ["row"],
+      row: ["cell","gridcell","columnheader","rowheader"]
+    };
+
+    // ─── COLOUR UTILS ──────────────────────────────────────────────────────────
+    function parseBgColor(el) {
+      let node = el;
+      while (node && node !== document.documentElement) {
+        const bg = getComputedStyle(node).backgroundColor;
+        const nums = bg.match(/[\d.]+/g);
+        if (nums) {
+          const [r, g, b, a = 1] = nums.map(Number);
+          if (parseFloat(a) > 0.05) return [r, g, b];
+        }
+        node = node.parentElement;
+      }
+      return [255, 255, 255];
+    }
+
+    function getLuminance([r, g, b]) {
+      return [r, g, b].reduce((acc, v, i) => {
+        v /= 255;
+        v = v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        return acc + v * [0.2126, 0.7152, 0.0722][i];
+      }, 0);
+    }
+
+    function getContrastRatio(fg, bg) {
+      const L1 = getLuminance(fg), L2 = getLuminance(bg);
+      return (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+    }
+
+    function parseRGB(str) {
+      const m = str.match(/[\d.]+/g);
+      return m ? m.map(Number) : null;
+    }
+
+    // ─── HELPERS ───────────────────────────────────────────────────────────────
+    function visibleText(el) {
+      return (el.innerText || "").trim();
+    }
+
+    function isVisible(el) {
+      if (!el.isConnected) return false;
+      const s = getComputedStyle(el);
+      return (
+        s.display !== "none" &&
+        s.visibility !== "hidden" &&
+        parseFloat(s.opacity) > 0 &&
+        el.offsetWidth > 0 &&
+        el.offsetHeight > 0
+      );
+    }
+
+    const highlighted = new WeakSet();
+    function highlight(el, color, msg) {
+      if (!highlighted.has(el)) {
+        el.style.outline = `3px solid ${color}`;
+        el.title = (el.title ? el.title + " | " : "") + "[a11y] " + msg;
+        highlighted.add(el);
+      }
+    }
+
+    const issueColors = { critical: "#dc2626", moderate: "#d97706" };
+
+    function addIssue(key, el, extra) {
+      const def = ISSUES[key];
+      if (!def) return;
+      issues.push({ ...def, key, extra: extra || null });
+      if (el) highlight(el, issueColors[def.severity] || "#6b7280", def.fix);
+    }
+
+    // ─── PERCEIVABLE ──────────────────────────────────────────────────────────
+    function checkImages() {
+      document.querySelectorAll("img").forEach(el => {
+        if (!isVisible(el)) return;
+        if (!el.hasAttribute("alt")) {
+          addIssue("IMG_ALT", el);
+        } else if (el.alt && /\.(jpe?g|png|gif|svg|webp|bmp)$/i.test(el.alt.trim())) {
+          addIssue("IMG_ALT_FILENAME", el, `alt="${el.alt}"`);
+        }
+      });
+    }
+
+    function checkMedia() {
+      document.querySelectorAll("video").forEach(el => {
+        const hasCaptions = [...el.querySelectorAll("track")].some(
+          t => t.kind === "captions" || t.kind === "subtitles"
+        );
+        if (!hasCaptions) addIssue("VIDEO_CAPTIONS", el);
+        if (el.hasAttribute("autoplay")) addIssue("AUTOPLAY", el);
+      });
+
+      document.querySelectorAll("audio").forEach(audio => {
+        if (!isVisible(audio)) return;
+        const parent = audio.parentElement;
+        const hasTranscript = parent && (
+          parent.innerText.toLowerCase().includes("transcript") ||
+          [...parent.querySelectorAll("a")].some(a => /transcript/i.test(a.href + a.innerText))
+        );
+        if (!hasTranscript) addIssue("AUDIO_TRANSCRIPT", audio);
+      });
+    }
+
+    function checkContrast() {
+      const SKIP_TAGS = new Set(["SCRIPT","STYLE","META","HEAD","HTML","BODY","SVG","NOSCRIPT","CANVAS"]);
+      document.querySelectorAll("*").forEach(el => {
+        if (SKIP_TAGS.has(el.tagName)) return;
+        if (!isVisible(el)) return;
+        const text = visibleText(el);
+        if (!text || el.childElementCount > 0) return;
+        const style = getComputedStyle(el);
+        const fgRaw = parseRGB(style.color);
+        if (!fgRaw) return;
+        const bgResolved = parseBgColor(el);
+        const ratio = getContrastRatio(fgRaw, bgResolved);
+        const fontSize = parseFloat(style.fontSize);
+        const fontWeight = parseInt(style.fontWeight);
+        const isLarge = fontSize >= 18 || (fontSize >= 14 && fontWeight >= 700);
+        if (ratio < (isLarge ? 3 : 4.5)) {
+          addIssue("COLOR_CONTRAST", el, `ratio ${ratio.toFixed(2)}:1`);
+        }
+      });
+    }
+
+    function checkTextResize() {
+      try {
+        [...document.styleSheets].forEach(sheet => {
+          try {
+            [...sheet.cssRules].forEach(rule => {
+              if (rule.style && rule.style.fontSize && rule.style.fontSize.includes("px")) {
+                if (parseFloat(rule.style.fontSize) < 16) addIssue("NO_TEXT_RESIZE", document.body);
+              }
+            });
+          } catch {}
+        });
+      } catch {}
+    }
+
+    // ─── OPERABLE ─────────────────────────────────────────────────────────────
+    function checkSkipLink() {
+      const first = document.body.querySelector("a");
+      if (!first || !( first.getAttribute("href") || "").startsWith("#")) {
+        addIssue("SKIP_LINK", document.body);
+      }
+    }
+
+    function checkPageTitle() {
+      if (!document.title || !document.title.trim()) {
+        addIssue("TITLE_MISSING", document.head || document.body);
+      }
+    }
+
+    // ─── KEYBOARD (FIXED & COMPREHENSIVE) ────────────────────────────────────
+    function checkKeyboard() {
+      const NATIVE_FOCUSABLE = new Set(["BUTTON","A","INPUT","SELECT","TEXTAREA","SUMMARY","AUDIO","VIDEO"]);
+
+      // 1. onclick without keyboard equivalent
+      document.querySelectorAll("[onclick]").forEach(el => {
+        if (!isVisible(el)) return;
+        const isNative = NATIVE_FOCUSABLE.has(el.tagName);
+        const hasTabindex = el.hasAttribute("tabindex") && parseInt(el.tabIndex) >= 0;
+        if (!isNative && !hasTabindex) {
+          addIssue("KEYBOARD_INACCESSIBLE", el);
+          if (!el.hasAttribute("role")) addIssue("MISSING_ROLE", el);
+        }
+      });
+
+      // 2. Common non-semantic interactive patterns (class-based heuristics)
+      const INTERACTIVE_PATTERNS = [
+        "div[class*='btn']","div[class*='button']","span[class*='btn']",
+        "div[class*='clickable']","div[class*='trigger']","li[class*='tab']",
+        "div[class*='tab']:not([role])","div[class*='accordion']",
+        "div[class*='dropdown']","div[class*='toggle']"
+      ].join(",");
+
+      try {
+        document.querySelectorAll(INTERACTIVE_PATTERNS).forEach(el => {
+          if (!isVisible(el)) return;
+          if (!el.hasAttribute("tabindex") && !NATIVE_FOCUSABLE.has(el.tagName)) {
+            addIssue("KEYBOARD_INACCESSIBLE", el);
+          }
+        });
+      } catch {}
+
+      // 3. Positive tabindex — breaks natural tab order
+      document.querySelectorAll("[tabindex]").forEach(el => {
+        const ti = parseInt(el.getAttribute("tabindex"));
+        if (ti > 0) addIssue("TABINDEX_POSITIVE", el, `tabindex="${ti}"`);
+      });
+
+      // 4. Focus visibility — detect outline:none without replacement
+      // We inject a temporary style rule, measure :focus styles, then remove it
+      const focusTargets = [
+        ...document.querySelectorAll("a[href],button,input,select,textarea,[tabindex='0']")
+      ].filter(isVisible).slice(0, 30); // limit for performance
+
+      const testId = "_a11y_focus_probe_" + Date.now();
+      const styleTag = document.createElement("style");
+      styleTag.id = testId;
+      document.head.appendChild(styleTag);
+
+      focusTargets.forEach(el => {
+        try {
+          // Temporarily force :focus state by adding a class styled via our injected sheet
+          // Instead, we check the raw stylesheet rules for outline:none on these selectors
+          const selector = el.tagName.toLowerCase() +
+            (el.className ? "." + [...el.classList].filter(c => !c.startsWith("_a11y")).join(".") : "");
+
+          let suppressedOutline = false;
+          [...document.styleSheets].forEach(sheet => {
+            try {
+              [...sheet.cssRules].forEach(rule => {
+                if (!rule.selectorText) return;
+                const sel = rule.selectorText.toLowerCase();
+                if ((sel.includes(":focus") || sel.includes(":focus-visible")) &&
+                    rule.style && (rule.style.outline === "none" || rule.style.outline === "0" ||
+                    rule.style.outlineWidth === "0px")) {
+                  suppressedOutline = true;
+                }
+              });
+            } catch {}
+          });
+
+          if (suppressedOutline) addIssue("FOCUS_VISIBLE", el);
+        } catch {}
+      });
+
+      document.getElementById(testId) && document.getElementById(testId).remove();
+    }
+
+    // ─── UNDERSTANDABLE ───────────────────────────────────────────────────────
+    function checkLang() {
+      const html = document.documentElement;
+      if (!html.hasAttribute("lang") || !html.getAttribute("lang").trim()) {
+        addIssue("LANG_MISSING", html);
+      }
+    }
+
+    function checkInputs() {
+      const SKIP_TYPES = new Set(["hidden","submit","reset","button","image","range","color","file"]);
+      const PERSONAL_TYPES = new Set(["email","tel","url","text","password","number"]);
+      const PERSONAL_NAME_RE = /email|phone|tel|name|address|city|zip|postal|pass|birth|card/i;
+
+      document.querySelectorAll("input,select,textarea").forEach(el => {
+        if (!isVisible(el)) return;
+        const type = (el.type || "").toLowerCase();
+        if (el.tagName === "INPUT" && SKIP_TYPES.has(type)) return;
+
+        // Label
+        const hasLabel = (el.labels && el.labels.length > 0) ||
+          el.getAttribute("aria-label") ||
+          el.getAttribute("aria-labelledby") ||
+          el.getAttribute("title") ||
+          el.getAttribute("placeholder");
+        if (!hasLabel) addIssue("INPUT_LABEL", el);
+
+        // Autocomplete for personal data
+        if (el.tagName === "INPUT" && PERSONAL_TYPES.has(type || "text")) {
+          const fieldName = (el.name || el.id || el.placeholder || "").toLowerCase();
+          if (PERSONAL_NAME_RE.test(fieldName)) {
+            const ac = el.getAttribute("autocomplete");
+            if (!ac || ac === "off") addIssue("INPUT_AUTOCOMPLETE", el, `field: "${el.name || el.id}"`);
+          }
+        }
+      });
+    }
+
+    function checkButtons() {
+      document.querySelectorAll("button,[role='button']").forEach(el => {
+        if (!isVisible(el)) return;
+        const named = visibleText(el) ||
+          el.getAttribute("aria-label") ||
+          el.getAttribute("aria-labelledby") ||
+          el.getAttribute("title");
+        if (!named) addIssue("BUTTON_NAME", el);
+      });
+    }
+
+    function checkLinks() {
+      document.querySelectorAll("a[href]").forEach(el => {
+        if (!isVisible(el)) return;
+        const named = visibleText(el) ||
+          el.getAttribute("aria-label") ||
+          el.getAttribute("aria-labelledby") ||
+          el.getAttribute("title");
+        if (!named) addIssue("LINK_TEXT", el);
+      });
+    }
+
+    // ─── ROBUST ───────────────────────────────────────────────────────────────
+    function checkDuplicateIDs() {
+      const seen = new Map();
+      document.querySelectorAll("[id]").forEach(el => {
+        const id = el.id;
+        if (seen.has(id)) {
+          addIssue("DUPLICATE_ID", el, `id="${id}"`);
+          const first = seen.get(id);
+          if (first) { addIssue("DUPLICATE_ID", first, `id="${id}"`); seen.set(id, null); }
+        } else {
+          seen.set(id, el);
+        }
+      });
+    }
+
+    function checkARIA() {
+      document.querySelectorAll("[role]").forEach(el => {
+        const role = el.getAttribute("role").trim().toLowerCase();
+        if (!VALID_ARIA_ROLES.has(role)) addIssue("INVALID_ARIA_ROLE", el, `role="${role}"`);
+      });
+
+      Object.entries(ARIA_REQUIRED_CHILDREN).forEach(([parentRole, childRoles]) => {
+        document.querySelectorAll(`[role="${parentRole}"]`).forEach(el => {
+          if (el.children.length === 0) return;
+          const childRoleSet = new Set(
+            [...el.querySelectorAll("[role]")].map(c => c.getAttribute("role"))
+          );
+          if (!childRoles.some(r => childRoleSet.has(r))) {
+            addIssue("ARIA_REQUIRED_CHILD", el, `role="${parentRole}" needs ${childRoles.join(" or ")}`);
+          }
+        });
+      });
+    }
+
+    function checkLandmarks() {
+      const hasMain = document.querySelector("main,[role='main']");
+      const hasNav  = document.querySelector("nav,[role='navigation']");
+      if (!hasMain || !hasNav) addIssue("NO_LANDMARK", document.body);
+    }
+
+    // ─── AXE INTEGRATION ──────────────────────────────────────────────────────
+    function runAxe(cb) {
+      if (!window.axe) return cb();
+      axe.run((err, res) => {
+        axeResults = res;
+        res.violations.forEach(v => {
+          v.nodes.forEach(n => {
+            try {
+              const el = document.querySelector(n.target[0]);
+              if (el) highlight(el, "#7c3aed", v.description);
+            } catch {}
+          });
+        });
+        cb();
+      });
+    }
+
+    // ─── RUN ALL CHECKS ───────────────────────────────────────────────────────
+    function runChecks() {
+      issues = [];
+      checkImages();
+      checkMedia();
+      checkContrast();
+      checkTextResize();
+      checkSkipLink();
+      checkPageTitle();
+      checkKeyboard();
+      checkLang();
+      checkInputs();
+      checkButtons();
+      checkLinks();
+      checkDuplicateIDs();
+      checkARIA();
+      checkLandmarks();
+    }
+
+    // ─── SCORE ────────────────────────────────────────────────────────────────
+    function getScore() {
+      let score = 100;
+      const seen = new Set();
+      issues.forEach(i => {
+        if (!seen.has(i.key)) {
+          seen.add(i.key);
+          score -= i.severity === "critical" ? 10 : 5;
+        }
+      });
+      if (axeResults) score -= new Set(axeResults.violations.map(v => v.id)).size * 5;
+      return Math.max(Math.round(score), 5);
+    }
+
+    // ─── UI ───────────────────────────────────────────────────────────────────
+    function scoreColor(s) {
+      if (s >= 80) return "#16a34a";
+      if (s >= 60) return "#d97706";
+      return "#dc2626";
+    }
+
+    function scoreLabel(s) {
+      if (s >= 90) return "Excellent";
+      if (s >= 80) return "Good";
+      if (s >= 60) return "Needs work";
+      return "Poor";
+    }
+
+    function badge(sev) {
+      const cfg = sev === "critical"
+        ? { bg: "#fee2e2", color: "#991b1b", text: "Critical" }
+        : { bg: "#fef3c7", color: "#92400e", text: "Moderate" };
+      return `<span style="font-size:10px;font-weight:700;padding:2px 6px;border-radius:99px;background:${cfg.bg};color:${cfg.color};letter-spacing:0.04em;text-transform:uppercase;flex-shrink:0">${cfg.text}</span>`;
+    }
+
+    function renderIssues() {
+      const PRINCIPLES = ["Perceivable","Operable","Understandable","Robust"];
+      const byPrinciple = {};
+      PRINCIPLES.forEach(p => byPrinciple[p] = []);
+
+      const seen = new Set();
+      issues.forEach(i => {
+        if (!seen.has(i.key)) {
+          seen.add(i.key);
+          const bucket = byPrinciple[i.principle] || byPrinciple["Robust"];
+          bucket.push(i);
+        }
+      });
+
+      if (axeResults) {
+        axeResults.violations.forEach(v => {
+          const key = "axe_" + v.id;
+          if (!seen.has(key)) {
+            seen.add(key);
+            byPrinciple["Robust"].push({
+              key, principle: "Robust",
+              severity: v.impact === "critical" ? "critical" : "moderate",
+              title: v.help,
+              wcag: v.tags.find(t => /wcag\d/.test(t)) || "axe",
+              why: v.description,
+              fix: "See axe-core docs for detailed guidance.",
+              code: `/* axe rule: ${v.id} */`,
+              extra: null
+            });
+          }
+        });
+      }
+
+      const total = PRINCIPLES.reduce((a, p) => a + byPrinciple[p].length, 0);
+      if (!total) {
+        return `<div style="text-align:center;padding:24px 0;color:#16a34a;font-size:13px;font-weight:500">No issues detected</div>`;
+      }
+
+      return PRINCIPLES.map(p => {
+        const group = byPrinciple[p];
+        if (!group.length) return "";
+        return `
+          <div style="margin-bottom:4px">
+            <div style="padding:10px 0 4px;font-size:10px;font-weight:700;color:#9ca3af;letter-spacing:0.07em;text-transform:uppercase">${p}</div>
+            ${group.map(i => `
+              <details style="margin-bottom:6px;border-radius:8px;border:1px solid #e5e7eb;background:#fff;overflow:hidden">
+                <summary style="padding:9px 12px;cursor:pointer;display:flex;align-items:center;gap:7px;list-style:none;font-size:12px;font-weight:500;color:#111827;user-select:none">
+                  ${badge(i.severity)}
+                  <span style="flex:1">${i.title}</span>
+                  <span style="font-size:10px;color:#9ca3af;flex-shrink:0">WCAG ${i.wcag}</span>
+                </summary>
+                <div style="padding:10px 12px;border-top:1px solid #f3f4f6;font-size:12px;color:#4b5563;line-height:1.6">
+                  <p style="margin:0 0 6px;color:#374151">${i.why}</p>
+                  ${i.extra ? `<p style="margin:0 0 6px;font-family:monospace;font-size:11px;color:#6b7280;word-break:break-all">${i.extra}</p>` : ""}
+                  <p style="margin:0 0 8px"><strong style="color:#111827">Fix:</strong> ${i.fix}</p>
+                  <pre style="margin:0;padding:8px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:6px;overflow-x:auto;font-size:11px;line-height:1.5;color:#1e293b;white-space:pre-wrap;word-break:break-word">${i.code}</pre>
+                </div>
+              </details>
+            `).join("")}
+          </div>
+        `;
+      }).join("");
+    }
+
+    function createUI() {
+      const score = getScore();
+      const color = scoreColor(score);
+      const label = scoreLabel(score);
+
+      const critCount = [...new Set(issues.filter(i => i.severity === "critical").map(i => i.key))].length;
+      const modCount  = [...new Set(issues.filter(i => i.severity === "moderate").map(i => i.key))].length;
+
+      const PRINCIPLES = ["Perceivable","Operable","Understandable","Robust"];
+      const ABBR = { Perceivable:"P", Operable:"O", Understandable:"U", Robust:"R" };
+      const PCOLORS = { Perceivable:"#1d4ed8", Operable:"#15803d", Understandable:"#a16207", Robust:"#7e22ce" };
+
+      const principleCount = {};
+      const seenKeys = new Set();
+      issues.forEach(i => {
+        if (!seenKeys.has(i.key)) {
+          seenKeys.add(i.key);
+          principleCount[i.principle] = (principleCount[i.principle] || 0) + 1;
+        }
+      });
+
+      // SVG gauge math
+      const r = 15.9, circ = 2 * Math.PI * r;
+      const dash = (score / 100) * circ;
+
+      const panel = document.createElement("div");
+      panel.id = "a11y-panel";
+
+      Object.assign(panel.style, {
+        position: "fixed", right: "0", top: "0",
+        width: "340px", height: "100%",
+        background: "#f9fafb", color: "#111827",
+        zIndex: "2147483647", overflowY: "auto",
+        borderLeft: "1px solid #e5e7eb",
+        boxShadow: "-4px 0 20px rgba(0,0,0,0.07)",
+        fontFamily: "-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif",
+        fontSize: "14px", lineHeight: "1.5"
+      });
+
+      panel.innerHTML = `
+        <div style="background:#fff;border-bottom:1px solid #e5e7eb;padding:16px 16px 14px">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+            <span style="font-size:10px;font-weight:700;color:#9ca3af;letter-spacing:0.08em">WCAG ACCESSIBILITY SCAN</span>
+            <button id="a11y-close" style="background:none;border:none;cursor:pointer;padding:4px 6px;color:#6b7280;font-size:14px;border-radius:4px;line-height:1">&#x2715;</button>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px">
+            <div style="position:relative;width:60px;height:60px;flex-shrink:0">
+              <svg viewBox="0 0 36 36" style="width:60px;height:60px;transform:rotate(-90deg)">
+                <circle cx="18" cy="18" r="${r}" fill="none" stroke="#f3f4f6" stroke-width="3"/>
+                <circle cx="18" cy="18" r="${r}" fill="none" stroke="${color}" stroke-width="3"
+                  stroke-dasharray="${dash.toFixed(1)} ${(circ-dash).toFixed(1)}"
+                  stroke-linecap="round"/>
+              </svg>
+              <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:${color}">${score}</div>
+            </div>
+            <div>
+              <div style="font-size:22px;font-weight:700;color:#111827;line-height:1.1">${score}<span style="font-size:13px;color:#9ca3af;font-weight:400">/100</span></div>
+              <div style="font-size:12px;font-weight:600;color:${color};margin:2px 0">${label}</div>
+              <div style="font-size:11px;color:#6b7280">
+                ${critCount ? `<span style="color:#dc2626">${critCount} critical</span>` : ""}
+                ${critCount && modCount ? " &middot; " : ""}
+                ${modCount ? `<span style="color:#d97706">${modCount} moderate</span>` : ""}
+                ${!critCount && !modCount ? "No issues found" : ""}
+              </div>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">
+            ${PRINCIPLES.map(p => {
+              const count = principleCount[p] || 0;
+              const c = count ? PCOLORS[p] : "#9ca3af";
+              return `<div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;padding:6px 4px;text-align:center">
+                <div style="font-size:15px;font-weight:700;color:${c}">${count}</div>
+                <div style="font-size:9px;color:#9ca3af;line-height:1.3">${p}</div>
+              </div>`;
+            }).join("")}
+          </div>
+        </div>
+
+        <div style="padding:8px 16px 24px" id="a11y-issues-list">
+          ${renderIssues()}
+        </div>
+      `;
+
+      document.body.appendChild(panel);
+      document.getElementById("a11y-close").onclick = () => panel.remove();
+    }
+
+    // ─── INIT ─────────────────────────────────────────────────────────────────
+    runChecks();
+    runAxe(createUI);
+
+  })();
+}
