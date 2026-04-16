@@ -5,6 +5,7 @@ chrome.storage.local.get(["a11yEnabled"], (res) => {
     setTimeout(initAccessibilityScanner, 1500);
   });
 });
+
 function initAccessibilityScanner() {
   (function () {
     if (document.getElementById("a11y-panel")) return;
@@ -14,7 +15,6 @@ function initAccessibilityScanner() {
 
     // ─── WCAG ISSUE DEFINITIONS ────────────────────────────────────────────────
     const ISSUES = {
-      // PERCEIVABLE
       IMG_ALT: {
         wcag: "1.1.1", principle: "Perceivable", severity: "critical",
         title: "Image missing alt attribute",
@@ -55,10 +55,8 @@ function initAccessibilityScanner() {
         title: "Font size set in px (may block text resize)",
         why: "Users who set large browser fonts cannot override pixel sizes.",
         fix: "Use rem or em units for font sizes.",
-        code: "body { font-size: 1rem; } /* scales with browser preference */"
+        code: "body { font-size: 1rem; }"
       },
-
-      // OPERABLE
       SKIP_LINK: {
         wcag: "2.4.1", principle: "Operable", severity: "moderate",
         title: "No skip navigation link",
@@ -94,8 +92,6 @@ function initAccessibilityScanner() {
         fix: "Remove autoplay or provide a pause mechanism within 3 seconds.",
         code: '<video controls src="video.mp4"></video>'
       },
-
-      // UNDERSTANDABLE
       LANG_MISSING: {
         wcag: "3.1.1", principle: "Understandable", severity: "critical",
         title: "Page missing lang attribute",
@@ -145,8 +141,6 @@ function initAccessibilityScanner() {
         fix: "Add an appropriate role attribute.",
         code: '<div role="button" tabindex="0">Click me</div>'
       },
-
-      // ROBUST
       DUPLICATE_ID: {
         wcag: "4.1.1", principle: "Robust", severity: "critical",
         title: "Duplicate ID on page",
@@ -248,10 +242,142 @@ function initAccessibilityScanner() {
       );
     }
 
+    // ─── HIGHLIGHT OVERLAY SYSTEM ─────────────────────────────────────────────
+    // Each issue gets a numeric index. Elements store their issue indices.
+    // A WeakMap maps element → { baseColor, baseOutline } for restore.
+    const elementIssueMap = new Map(); // issueIndex → DOM element (or null)
+    const elementStateMap = new WeakMap(); // el → { outline, outlineOffset }
+
+    // Inject keyframe animation into page head once
+    const animStyle = document.createElement("style");
+    animStyle.id = "_a11y_anim";
+    animStyle.textContent = `
+      @keyframes _a11y_pulse {
+        0%   { outline-color: #f59e0b; outline-width: 3px; }
+        50%  { outline-color: #ef4444; outline-width: 5px; }
+        100% { outline-color: #f59e0b; outline-width: 3px; }
+      }
+      ._a11y_hover_active {
+        animation: _a11y_pulse 0.8s ease-in-out infinite !important;
+        outline-style: solid !important;
+        outline-offset: 3px !important;
+        z-index: 99999 !important;
+        position: relative !important;
+      }
+    `;
+    document.head.appendChild(animStyle);
+
+    // Floating label that appears near the highlighted element
+    let floatingLabel = null;
+    function getFloatingLabel() {
+      if (!floatingLabel) {
+        floatingLabel = document.createElement("div");
+        floatingLabel.id = "_a11y_float_label";
+        Object.assign(floatingLabel.style, {
+          position: "fixed",
+          background: "#1e293b",
+          color: "#fff",
+          fontSize: "11px",
+          fontFamily: "-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif",
+          fontWeight: "600",
+          padding: "4px 8px",
+          borderRadius: "5px",
+          pointerEvents: "none",
+          zIndex: "2147483646",
+          display: "none",
+          maxWidth: "220px",
+          lineHeight: "1.4",
+          boxShadow: "0 2px 8px rgba(0,0,0,0.3)"
+        });
+        document.body.appendChild(floatingLabel);
+      }
+      return floatingLabel;
+    }
+
+    function showFloatingLabel(el, title) {
+      const lbl = getFloatingLabel();
+      lbl.textContent = title;
+      lbl.style.display = "block";
+      positionFloatingLabel(el);
+    }
+
+    function positionFloatingLabel(el) {
+      const lbl = getFloatingLabel();
+      if (!el || lbl.style.display === "none") return;
+      const rect = el.getBoundingClientRect();
+      const panelWidth = 340;
+      const margin = 6;
+      let top = rect.top - 30;
+      let left = rect.left;
+      // Keep within viewport (accounting for panel on right)
+      const maxLeft = window.innerWidth - panelWidth - lbl.offsetWidth - margin;
+      left = Math.min(Math.max(left, margin), maxLeft);
+      if (top < margin) top = rect.bottom + margin;
+      lbl.style.top = top + "px";
+      lbl.style.left = left + "px";
+    }
+
+    function hideFloatingLabel() {
+      const lbl = getFloatingLabel();
+      lbl.style.display = "none";
+    }
+
+    // Highlight an element when hovering the panel card
+    let activeHighlightEl = null;
+
+    function activateHighlight(el, title) {
+      if (!el || !el.isConnected) return;
+      if (activeHighlightEl && activeHighlightEl !== el) deactivateHighlight(activeHighlightEl);
+
+      // Save previous outline so we can restore it
+      if (!elementStateMap.has(el)) {
+        const s = el.style;
+        elementStateMap.set(el, {
+          outline: s.outline,
+          outlineOffset: s.outlineOffset,
+          position: s.position,
+          zIndex: s.zIndex
+        });
+      }
+
+      el.classList.add("_a11y_hover_active");
+      activeHighlightEl = el;
+
+      // Scroll element into view if off-screen (smooth, center)
+      const rect = el.getBoundingClientRect();
+      const inView = rect.top >= 0 && rect.bottom <= window.innerHeight;
+      if (!inView) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+
+      showFloatingLabel(el, title);
+    }
+
+    function deactivateHighlight(el) {
+      if (!el) return;
+      el.classList.remove("_a11y_hover_active");
+
+      // Restore original outline (the base issue outline stays via inline style)
+      const saved = elementStateMap.get(el);
+      if (saved) {
+        el.style.outline = saved.outline;
+        el.style.outlineOffset = saved.outlineOffset;
+        // Re-apply the issue outline color
+        const issueOutline = el.getAttribute("data-a11y-outline");
+        if (issueOutline) el.style.outline = issueOutline;
+      }
+
+      if (activeHighlightEl === el) activeHighlightEl = null;
+      hideFloatingLabel();
+    }
+
     const highlighted = new WeakSet();
+
     function highlight(el, color, msg) {
       if (!highlighted.has(el)) {
-        el.style.outline = `3px solid ${color}`;
+        const outlineVal = `3px solid ${color}`;
+        el.style.outline = outlineVal;
+        el.setAttribute("data-a11y-outline", outlineVal);
         el.title = (el.title ? el.title + " | " : "") + "[a11y] " + msg;
         highlighted.add(el);
       }
@@ -262,19 +388,19 @@ function initAccessibilityScanner() {
     function addIssue(key, el, extra) {
       const def = ISSUES[key];
       if (!def) return;
-      issues.push({ ...def, key, extra: extra || null });
+      const idx = issues.length;
+      issues.push({ ...def, key, extra: extra || null, el: el || null });
+      elementIssueMap.set(idx, el || null);
       if (el) highlight(el, issueColors[def.severity] || "#6b7280", def.fix);
     }
 
-    // ─── PERCEIVABLE ──────────────────────────────────────────────────────────
+    // ─── CHECKS (unchanged logic) ─────────────────────────────────────────────
     function checkImages() {
       document.querySelectorAll("img").forEach(el => {
         if (!isVisible(el)) return;
-        if (!el.hasAttribute("alt")) {
-          addIssue("IMG_ALT", el);
-        } else if (el.alt && /\.(jpe?g|png|gif|svg|webp|bmp)$/i.test(el.alt.trim())) {
+        if (!el.hasAttribute("alt")) addIssue("IMG_ALT", el);
+        else if (el.alt && /\.(jpe?g|png|gif|svg|webp|bmp)$/i.test(el.alt.trim()))
           addIssue("IMG_ALT_FILENAME", el, `alt="${el.alt}"`);
-        }
       });
     }
 
@@ -286,7 +412,6 @@ function initAccessibilityScanner() {
         if (!hasCaptions) addIssue("VIDEO_CAPTIONS", el);
         if (el.hasAttribute("autoplay")) addIssue("AUTOPLAY", el);
       });
-
       document.querySelectorAll("audio").forEach(audio => {
         if (!isVisible(audio)) return;
         const parent = audio.parentElement;
@@ -313,9 +438,8 @@ function initAccessibilityScanner() {
         const fontSize = parseFloat(style.fontSize);
         const fontWeight = parseInt(style.fontWeight);
         const isLarge = fontSize >= 18 || (fontSize >= 14 && fontWeight >= 700);
-        if (ratio < (isLarge ? 3 : 4.5)) {
+        if (ratio < (isLarge ? 3 : 4.5))
           addIssue("COLOR_CONTRAST", el, `ratio ${ratio.toFixed(2)}:1`);
-        }
       });
     }
 
@@ -324,34 +448,28 @@ function initAccessibilityScanner() {
         [...document.styleSheets].forEach(sheet => {
           try {
             [...sheet.cssRules].forEach(rule => {
-              if (rule.style && rule.style.fontSize && rule.style.fontSize.includes("px")) {
+              if (rule.style && rule.style.fontSize && rule.style.fontSize.includes("px"))
                 if (parseFloat(rule.style.fontSize) < 16) addIssue("NO_TEXT_RESIZE", document.body);
-              }
             });
           } catch {}
         });
       } catch {}
     }
 
-    // ─── OPERABLE ─────────────────────────────────────────────────────────────
     function checkSkipLink() {
       const first = document.body.querySelector("a");
-      if (!first || !( first.getAttribute("href") || "").startsWith("#")) {
+      if (!first || !(first.getAttribute("href") || "").startsWith("#"))
         addIssue("SKIP_LINK", document.body);
-      }
     }
 
     function checkPageTitle() {
-      if (!document.title || !document.title.trim()) {
+      if (!document.title || !document.title.trim())
         addIssue("TITLE_MISSING", document.head || document.body);
-      }
     }
 
-    // ─── KEYBOARD (FIXED & COMPREHENSIVE) ────────────────────────────────────
     function checkKeyboard() {
       const NATIVE_FOCUSABLE = new Set(["BUTTON","A","INPUT","SELECT","TEXTAREA","SUMMARY","AUDIO","VIDEO"]);
 
-      // 1. onclick without keyboard equivalent
       document.querySelectorAll("[onclick]").forEach(el => {
         if (!isVisible(el)) return;
         const isNative = NATIVE_FOCUSABLE.has(el.tagName);
@@ -362,34 +480,28 @@ function initAccessibilityScanner() {
         }
       });
 
-      // 2. Common non-semantic interactive patterns (class-based heuristics)
       const INTERACTIVE_PATTERNS = [
         "div[class*='btn']","div[class*='button']","span[class*='btn']",
         "div[class*='clickable']","div[class*='trigger']","li[class*='tab']",
         "div[class*='tab']:not([role])","div[class*='accordion']",
         "div[class*='dropdown']","div[class*='toggle']"
       ].join(",");
-
       try {
         document.querySelectorAll(INTERACTIVE_PATTERNS).forEach(el => {
           if (!isVisible(el)) return;
-          if (!el.hasAttribute("tabindex") && !NATIVE_FOCUSABLE.has(el.tagName)) {
+          if (!el.hasAttribute("tabindex") && !NATIVE_FOCUSABLE.has(el.tagName))
             addIssue("KEYBOARD_INACCESSIBLE", el);
-          }
         });
       } catch {}
 
-      // 3. Positive tabindex — breaks natural tab order
       document.querySelectorAll("[tabindex]").forEach(el => {
         const ti = parseInt(el.getAttribute("tabindex"));
         if (ti > 0) addIssue("TABINDEX_POSITIVE", el, `tabindex="${ti}"`);
       });
 
-      // 4. Focus visibility — detect outline:none without replacement
-      // We inject a temporary style rule, measure :focus styles, then remove it
       const focusTargets = [
         ...document.querySelectorAll("a[href],button,input,select,textarea,[tabindex='0']")
-      ].filter(isVisible).slice(0, 30); // limit for performance
+      ].filter(isVisible).slice(0, 30);
 
       const testId = "_a11y_focus_probe_" + Date.now();
       const styleTag = document.createElement("style");
@@ -398,11 +510,6 @@ function initAccessibilityScanner() {
 
       focusTargets.forEach(el => {
         try {
-          // Temporarily force :focus state by adding a class styled via our injected sheet
-          // Instead, we check the raw stylesheet rules for outline:none on these selectors
-          const selector = el.tagName.toLowerCase() +
-            (el.className ? "." + [...el.classList].filter(c => !c.startsWith("_a11y")).join(".") : "");
-
           let suppressedOutline = false;
           [...document.styleSheets].forEach(sheet => {
             try {
@@ -411,13 +518,11 @@ function initAccessibilityScanner() {
                 const sel = rule.selectorText.toLowerCase();
                 if ((sel.includes(":focus") || sel.includes(":focus-visible")) &&
                     rule.style && (rule.style.outline === "none" || rule.style.outline === "0" ||
-                    rule.style.outlineWidth === "0px")) {
+                    rule.style.outlineWidth === "0px"))
                   suppressedOutline = true;
-                }
               });
             } catch {}
           });
-
           if (suppressedOutline) addIssue("FOCUS_VISIBLE", el);
         } catch {}
       });
@@ -425,12 +530,10 @@ function initAccessibilityScanner() {
       document.getElementById(testId) && document.getElementById(testId).remove();
     }
 
-    // ─── UNDERSTANDABLE ───────────────────────────────────────────────────────
     function checkLang() {
       const html = document.documentElement;
-      if (!html.hasAttribute("lang") || !html.getAttribute("lang").trim()) {
+      if (!html.hasAttribute("lang") || !html.getAttribute("lang").trim())
         addIssue("LANG_MISSING", html);
-      }
     }
 
     function checkInputs() {
@@ -442,16 +545,11 @@ function initAccessibilityScanner() {
         if (!isVisible(el)) return;
         const type = (el.type || "").toLowerCase();
         if (el.tagName === "INPUT" && SKIP_TYPES.has(type)) return;
-
-        // Label
         const hasLabel = (el.labels && el.labels.length > 0) ||
-          el.getAttribute("aria-label") ||
-          el.getAttribute("aria-labelledby") ||
-          el.getAttribute("title") ||
-          el.getAttribute("placeholder");
+          el.getAttribute("aria-label") || el.getAttribute("aria-labelledby") ||
+          el.getAttribute("title") || el.getAttribute("placeholder");
         if (!hasLabel) addIssue("INPUT_LABEL", el);
 
-        // Autocomplete for personal data
         if (el.tagName === "INPUT" && PERSONAL_TYPES.has(type || "text")) {
           const fieldName = (el.name || el.id || el.placeholder || "").toLowerCase();
           if (PERSONAL_NAME_RE.test(fieldName)) {
@@ -465,10 +563,8 @@ function initAccessibilityScanner() {
     function checkButtons() {
       document.querySelectorAll("button,[role='button']").forEach(el => {
         if (!isVisible(el)) return;
-        const named = visibleText(el) ||
-          el.getAttribute("aria-label") ||
-          el.getAttribute("aria-labelledby") ||
-          el.getAttribute("title");
+        const named = visibleText(el) || el.getAttribute("aria-label") ||
+          el.getAttribute("aria-labelledby") || el.getAttribute("title");
         if (!named) addIssue("BUTTON_NAME", el);
       });
     }
@@ -476,15 +572,12 @@ function initAccessibilityScanner() {
     function checkLinks() {
       document.querySelectorAll("a[href]").forEach(el => {
         if (!isVisible(el)) return;
-        const named = visibleText(el) ||
-          el.getAttribute("aria-label") ||
-          el.getAttribute("aria-labelledby") ||
-          el.getAttribute("title");
+        const named = visibleText(el) || el.getAttribute("aria-label") ||
+          el.getAttribute("aria-labelledby") || el.getAttribute("title");
         if (!named) addIssue("LINK_TEXT", el);
       });
     }
 
-    // ─── ROBUST ───────────────────────────────────────────────────────────────
     function checkDuplicateIDs() {
       const seen = new Map();
       document.querySelectorAll("[id]").forEach(el => {
@@ -493,9 +586,7 @@ function initAccessibilityScanner() {
           addIssue("DUPLICATE_ID", el, `id="${id}"`);
           const first = seen.get(id);
           if (first) { addIssue("DUPLICATE_ID", first, `id="${id}"`); seen.set(id, null); }
-        } else {
-          seen.set(id, el);
-        }
+        } else { seen.set(id, el); }
       });
     }
 
@@ -504,16 +595,14 @@ function initAccessibilityScanner() {
         const role = el.getAttribute("role").trim().toLowerCase();
         if (!VALID_ARIA_ROLES.has(role)) addIssue("INVALID_ARIA_ROLE", el, `role="${role}"`);
       });
-
       Object.entries(ARIA_REQUIRED_CHILDREN).forEach(([parentRole, childRoles]) => {
         document.querySelectorAll(`[role="${parentRole}"]`).forEach(el => {
           if (el.children.length === 0) return;
           const childRoleSet = new Set(
             [...el.querySelectorAll("[role]")].map(c => c.getAttribute("role"))
           );
-          if (!childRoles.some(r => childRoleSet.has(r))) {
+          if (!childRoles.some(r => childRoleSet.has(r)))
             addIssue("ARIA_REQUIRED_CHILD", el, `role="${parentRole}" needs ${childRoles.join(" or ")}`);
-          }
         });
       });
     }
@@ -524,7 +613,6 @@ function initAccessibilityScanner() {
       if (!hasMain || !hasNav) addIssue("NO_LANDMARK", document.body);
     }
 
-    // ─── AXE INTEGRATION ──────────────────────────────────────────────────────
     function runAxe(cb) {
       if (!window.axe) return cb();
       axe.run((err, res) => {
@@ -541,23 +629,12 @@ function initAccessibilityScanner() {
       });
     }
 
-    // ─── RUN ALL CHECKS ───────────────────────────────────────────────────────
     function runChecks() {
       issues = [];
-      checkImages();
-      checkMedia();
-      checkContrast();
-      checkTextResize();
-      checkSkipLink();
-      checkPageTitle();
-      checkKeyboard();
-      checkLang();
-      checkInputs();
-      checkButtons();
-      checkLinks();
-      checkDuplicateIDs();
-      checkARIA();
-      checkLandmarks();
+      checkImages(); checkMedia(); checkContrast(); checkTextResize();
+      checkSkipLink(); checkPageTitle(); checkKeyboard();
+      checkLang(); checkInputs(); checkButtons(); checkLinks();
+      checkDuplicateIDs(); checkARIA(); checkLandmarks();
     }
 
     // ─── SCORE ────────────────────────────────────────────────────────────────
@@ -574,7 +651,7 @@ function initAccessibilityScanner() {
       return Math.max(Math.round(score), 5);
     }
 
-    // ─── UI ───────────────────────────────────────────────────────────────────
+    // ─── UI HELPERS ───────────────────────────────────────────────────────────
     function scoreColor(s) {
       if (s >= 80) return "#16a34a";
       if (s >= 60) return "#d97706";
@@ -595,17 +672,19 @@ function initAccessibilityScanner() {
       return `<span style="font-size:10px;font-weight:700;padding:2px 6px;border-radius:99px;background:${cfg.bg};color:${cfg.color};letter-spacing:0.04em;text-transform:uppercase;flex-shrink:0">${cfg.text}</span>`;
     }
 
+    // ─── RENDER ISSUES WITH HOVER WIRING ─────────────────────────────────────
     function renderIssues() {
       const PRINCIPLES = ["Perceivable","Operable","Understandable","Robust"];
       const byPrinciple = {};
       PRINCIPLES.forEach(p => byPrinciple[p] = []);
 
       const seen = new Set();
-      issues.forEach(i => {
+      // Deduplicate by key but keep the FIRST el encountered for that key
+      issues.forEach((i, idx) => {
         if (!seen.has(i.key)) {
           seen.add(i.key);
           const bucket = byPrinciple[i.principle] || byPrinciple["Robust"];
-          bucket.push(i);
+          bucket.push({ ...i, issueIdx: idx });
         }
       });
 
@@ -614,51 +693,75 @@ function initAccessibilityScanner() {
           const key = "axe_" + v.id;
           if (!seen.has(key)) {
             seen.add(key);
+            // Try to get the first affected element
+            let el = null;
+            try { el = document.querySelector(v.nodes[0].target[0]); } catch {}
             byPrinciple["Robust"].push({
-              key, principle: "Robust",
+              key, principle: "Robust", issueIdx: -1,
               severity: v.impact === "critical" ? "critical" : "moderate",
               title: v.help,
               wcag: v.tags.find(t => /wcag\d/.test(t)) || "axe",
               why: v.description,
               fix: "See axe-core docs for detailed guidance.",
               code: `/* axe rule: ${v.id} */`,
-              extra: null
+              extra: null, el
             });
           }
         });
       }
 
       const total = PRINCIPLES.reduce((a, p) => a + byPrinciple[p].length, 0);
-      if (!total) {
+      if (!total)
         return `<div style="text-align:center;padding:24px 0;color:#16a34a;font-size:13px;font-weight:500">No issues detected</div>`;
-      }
 
       return PRINCIPLES.map(p => {
         const group = byPrinciple[p];
         if (!group.length) return "";
+
         return `
           <div style="margin-bottom:4px">
             <div style="padding:10px 0 4px;font-size:10px;font-weight:700;color:#9ca3af;letter-spacing:0.07em;text-transform:uppercase">${p}</div>
-            ${group.map(i => `
-              <details style="margin-bottom:6px;border-radius:8px;border:1px solid #e5e7eb;background:#fff;overflow:hidden">
-                <summary style="padding:9px 12px;cursor:pointer;display:flex;align-items:center;gap:7px;list-style:none;font-size:12px;font-weight:500;color:#111827;user-select:none">
+            ${group.map(i => {
+              const hasEl = i.el && i.el.isConnected;
+              const hoverHint = hasEl
+                ? `title="Hover to highlight on page · Click to scroll to element"`
+                : "";
+              const cursorStyle = hasEl ? "cursor:pointer;" : "";
+              const hoverBorder = hasEl
+                ? `border-left:3px solid ${issueColors[i.severity] || "#9ca3af"};`
+                : "";
+
+              return `
+              <details
+                data-issue-key="${i.key}"
+                style="margin-bottom:6px;border-radius:8px;border:1px solid #e5e7eb;${hoverBorder}background:#fff;overflow:hidden;transition:border 0.15s"
+                ${hoverHint}
+              >
+                <summary style="padding:9px 12px;${cursorStyle}display:flex;align-items:center;gap:7px;list-style:none;font-size:12px;font-weight:500;color:#111827;user-select:none">
                   ${badge(i.severity)}
                   <span style="flex:1">${i.title}</span>
+                  ${hasEl ? `<span style="font-size:10px;color:#9ca3af" title="Click to jump to element">&#x25CE;</span>` : ""}
                   <span style="font-size:10px;color:#9ca3af;flex-shrink:0">WCAG ${i.wcag}</span>
                 </summary>
                 <div style="padding:10px 12px;border-top:1px solid #f3f4f6;font-size:12px;color:#4b5563;line-height:1.6">
+                  ${hasEl ? `<div style="font-size:11px;color:#6b7280;margin-bottom:6px;padding:4px 8px;background:#f8fafc;border-radius:4px;border:1px solid #e5e7eb">
+                    <strong style="color:#374151">Element:</strong>
+                    <code style="font-size:10px;margin-left:4px">&lt;${i.el.tagName.toLowerCase()}${i.el.id ? ' id="'+i.el.id+'"' : ""}${i.el.className && typeof i.el.className === "string" ? ' class="'+i.el.className.trim().split(/\s+/).slice(0,2).join(" ")+'"' : ""}&gt;</code>
+                  </div>` : ""}
                   <p style="margin:0 0 6px;color:#374151">${i.why}</p>
                   ${i.extra ? `<p style="margin:0 0 6px;font-family:monospace;font-size:11px;color:#6b7280;word-break:break-all">${i.extra}</p>` : ""}
                   <p style="margin:0 0 8px"><strong style="color:#111827">Fix:</strong> ${i.fix}</p>
                   <pre style="margin:0;padding:8px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:6px;overflow-x:auto;font-size:11px;line-height:1.5;color:#1e293b;white-space:pre-wrap;word-break:break-word">${i.code}</pre>
+                  ${hasEl ? `<button data-scroll-key="${i.key}" style="margin-top:8px;width:100%;padding:5px 8px;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:6px;cursor:pointer;font-size:11px;font-weight:600;color:#475569">&#x21B3; Scroll to element on page</button>` : ""}
                 </div>
-              </details>
-            `).join("")}
+              </details>`;
+            }).join("")}
           </div>
         `;
       }).join("");
     }
 
+    // ─── CREATE UI & WIRE HOVER/CLICK EVENTS ─────────────────────────────────
     function createUI() {
       const score = getScore();
       const color = scoreColor(score);
@@ -668,7 +771,6 @@ function initAccessibilityScanner() {
       const modCount  = [...new Set(issues.filter(i => i.severity === "moderate").map(i => i.key))].length;
 
       const PRINCIPLES = ["Perceivable","Operable","Understandable","Robust"];
-      const ABBR = { Perceivable:"P", Operable:"O", Understandable:"U", Robust:"R" };
       const PCOLORS = { Perceivable:"#1d4ed8", Operable:"#15803d", Understandable:"#a16207", Robust:"#7e22ce" };
 
       const principleCount = {};
@@ -680,13 +782,11 @@ function initAccessibilityScanner() {
         }
       });
 
-      // SVG gauge math
       const r = 15.9, circ = 2 * Math.PI * r;
       const dash = (score / 100) * circ;
 
       const panel = document.createElement("div");
       panel.id = "a11y-panel";
-
       Object.assign(panel.style, {
         position: "fixed", right: "0", top: "0",
         width: "340px", height: "100%",
@@ -821,14 +921,12 @@ function initAccessibilityScanner() {
             <span style="font-size:10px;font-weight:700;color:#9ca3af;letter-spacing:0.08em">WCAG ACCESSIBILITY SCAN</span>
             <button id="a11y-close" style="background:none;border:none;cursor:pointer;padding:4px 6px;color:#6b7280;font-size:14px;border-radius:4px;line-height:1">&#x2715;</button>
           </div>
-
           <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px">
             <div style="position:relative;width:60px;height:60px;flex-shrink:0">
               <svg viewBox="0 0 36 36" style="width:60px;height:60px;transform:rotate(-90deg)">
                 <circle cx="18" cy="18" r="${r}" fill="none" stroke="#f3f4f6" stroke-width="3"/>
                 <circle cx="18" cy="18" r="${r}" fill="none" stroke="${color}" stroke-width="3"
-                  stroke-dasharray="${dash.toFixed(1)} ${(circ-dash).toFixed(1)}"
-                  stroke-linecap="round"/>
+                  stroke-dasharray="${dash.toFixed(1)} ${(circ-dash).toFixed(1)}" stroke-linecap="round"/>
               </svg>
               <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:${color}">${score}</div>
             </div>
@@ -843,7 +941,6 @@ function initAccessibilityScanner() {
               </div>
             </div>
           </div>
-
           <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">
             ${PRINCIPLES.map(p => {
               const count = principleCount[p] || 0;
@@ -855,13 +952,77 @@ function initAccessibilityScanner() {
             }).join("")}
           </div>
         </div>
-
         <div style="padding:8px 16px 24px" id="a11y-issues-list">
           ${renderIssues()}
         </div>
       `;
 
       document.body.appendChild(panel);
+      document.getElementById("a11y-close").onclick = () => {
+        deactivateHighlight(activeHighlightEl);
+        hideFloatingLabel();
+        panel.remove();
+        animStyle.remove();
+        const lbl = document.getElementById("_a11y_float_label");
+        if (lbl) lbl.remove();
+      };
+
+      // Build a lookup: key → issue with el
+      const keyToIssue = {};
+      const seen2 = new Set();
+      issues.forEach(i => {
+        if (!seen2.has(i.key) && i.el) { seen2.add(i.key); keyToIssue[i.key] = i; }
+      });
+      // Also wire axe issues
+      if (axeResults) {
+        axeResults.violations.forEach(v => {
+          const key = "axe_" + v.id;
+          if (!keyToIssue[key]) {
+            let el = null;
+            try { el = document.querySelector(v.nodes[0].target[0]); } catch {}
+            if (el) keyToIssue[key] = { el, title: v.help };
+          }
+        });
+      }
+
+      // Wire hover on each <details> card
+      panel.querySelectorAll("details[data-issue-key]").forEach(card => {
+        const key = card.getAttribute("data-issue-key");
+        const issue = keyToIssue[key];
+        if (!issue || !issue.el || !issue.el.isConnected) return;
+
+        card.addEventListener("mouseenter", () => {
+          activateHighlight(issue.el, issue.title);
+          // Also visually accent the card
+          card.style.borderColor = issueColors[issue.severity] || "#f59e0b";
+          card.style.boxShadow = "0 0 0 2px " + (issueColors[issue.severity] || "#f59e0b") + "33";
+        });
+
+        card.addEventListener("mouseleave", () => {
+          deactivateHighlight(issue.el);
+          card.style.borderColor = "";
+          card.style.boxShadow = "";
+        });
+      });
+
+      // Wire "Scroll to element" buttons
+      panel.querySelectorAll("button[data-scroll-key]").forEach(btn => {
+        const key = btn.getAttribute("data-scroll-key");
+        const issue = keyToIssue[key];
+        if (!issue || !issue.el) return;
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation(); // don't toggle the <details>
+          issue.el.scrollIntoView({ behavior: "smooth", block: "center" });
+          activateHighlight(issue.el, issue.title);
+          // Flash 3 times then restore
+          let count = 0;
+          const interval = setInterval(() => {
+            issue.el.classList.toggle("_a11y_hover_active");
+            count++;
+            if (count >= 6) { clearInterval(interval); deactivateHighlight(issue.el); }
+          }, 300);
+        });
+      });
       document.getElementById("a11y-close").onclick = () => panel.remove();
       document.getElementById("download-report").onclick = generatePDFReport;
     }
