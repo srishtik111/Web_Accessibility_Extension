@@ -698,9 +698,126 @@ function initAccessibilityScanner() {
         fontSize: "14px", lineHeight: "1.5"
       });
 
+      function generatePDFReport() {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF();
+
+  let y = 10;
+
+  const score = getScore();
+
+  // ─── HEADER ─────────────────────────────
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(16);
+  doc.text("WCAG Accessibility Report", 10, y);
+
+  y += 8;
+
+  doc.setFontSize(10);
+  doc.setFont("helvetica", "normal");
+  doc.text(`URL: ${window.location.href}`, 10, y);
+
+  y += 6;
+  doc.text(`Score: ${score}/100`, 10, y);
+
+  y += 10;
+
+  // ─── GROUP ISSUES (REMOVE DUPLICATES) ─────────────────────────
+  const uniqueIssues = {};
+  issues.forEach(i => {
+    if (!uniqueIssues[i.key]) {
+      uniqueIssues[i.key] = i;
+    }
+  });
+
+  const grouped = Object.values(uniqueIssues);
+
+  // ─── SUMMARY ───────────────────────────
+  const critical = grouped.filter(i => i.severity === "critical").length;
+  const moderate = grouped.filter(i => i.severity === "moderate").length;
+
+  doc.setFont("helvetica", "bold");
+  doc.text("Summary:", 10, y);
+
+  y += 6;
+
+  doc.setFont("helvetica", "normal");
+  doc.text(`Critical Issues: ${critical}`, 10, y);
+  y += 5;
+  doc.text(`Moderate Issues: ${moderate}`, 10, y);
+
+  y += 10;
+
+  // ─── LIMIT ISSUES (IMPORTANT) ─────────────────────────
+  const MAX_ISSUES = 15;   // 🔥 change this if needed
+  const selectedIssues = grouped.slice(0, MAX_ISSUES);
+
+  doc.setFont("helvetica", "bold");
+  doc.text("Top Issues:", 10, y);
+
+  y += 8;
+
+  // ─── PRINT ISSUES (SHORT FORMAT) ──────────────────────
+  selectedIssues.forEach((issue, index) => {
+    if (y > 270) {
+      doc.addPage();
+      y = 10;
+    }
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.text(`${index + 1}. ${issue.title}`, 10, y);
+
+    y += 5;
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+
+    doc.text(`WCAG: ${issue.wcag}`, 10, y);
+    y += 4;
+
+    doc.text(`Fix: ${issue.fix}`, 10, y, { maxWidth: 180 });
+
+    y += 8;
+  });
+
+  // ─── FOOTER NOTE ───────────────────────
+  if (y > 260) {
+    doc.addPage();
+    y = 10;
+  }
+
+  y += 5;
+  doc.setFontSize(9);
+  doc.text(
+    "Note: This report shows only top issues. Use the extension panel for full details.",
+    10,
+    y,
+    { maxWidth: 180 }
+  );
+
+  doc.save("WCAG_Report.pdf");
+}
+
       panel.innerHTML = `
         <div style="background:#fff;border-bottom:1px solid #e5e7eb;padding:16px 16px 14px">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+  <span style="font-size:10px;font-weight:700;color:#9ca3af;letter-spacing:0.08em">
+    WCAG ACCESSIBILITY SCAN
+  </span>
+  <div style="display:flex;gap:8px;align-items:center">
+    <button id="download-report"
+      style="background:#2563eb;color:#fff;border:none;padding:5px 10px;
+      border-radius:6px;cursor:pointer;font-size:11px">
+      Download PDF
+    </button>
+    <button id="a11y-close"
+      style="background:none;border:none;cursor:pointer;padding:4px 6px;
+      color:#6b7280;font-size:14px;border-radius:4px">
+      ✕
+    </button>
+  </div>
+</div>
             <span style="font-size:10px;font-weight:700;color:#9ca3af;letter-spacing:0.08em">WCAG ACCESSIBILITY SCAN</span>
             <button id="a11y-close" style="background:none;border:none;cursor:pointer;padding:4px 6px;color:#6b7280;font-size:14px;border-radius:4px;line-height:1">&#x2715;</button>
           </div>
@@ -746,6 +863,7 @@ function initAccessibilityScanner() {
 
       document.body.appendChild(panel);
       document.getElementById("a11y-close").onclick = () => panel.remove();
+      document.getElementById("download-report").onclick = generatePDFReport;
     }
 
     // ─── INIT ─────────────────────────────────────────────────────────────────

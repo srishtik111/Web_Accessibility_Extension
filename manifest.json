@@ -16,7 +16,7 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["new.js"],
+      "js": ["jspdf.umd.min.js","new.js"],
       "run_at": "document_idle"
     }
   ]
