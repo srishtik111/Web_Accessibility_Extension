@@ -172,52 +172,52 @@ function initAccessibilityScanner() {
     };
 
     const VALID_ARIA_ROLES = new Set([
-      "alert","alertdialog","application","article","banner","button","cell","checkbox",
-      "columnheader","combobox","complementary","contentinfo","definition","dialog",
-      "directory","document","feed","figure","form","grid","gridcell","group","heading",
-      "img","link","list","listbox","listitem","log","main","marquee","math","menu",
-      "menubar","menuitem","menuitemcheckbox","menuitemradio","navigation","none",
-      "note","option","presentation","progressbar","radio","radiogroup","region",
-      "row","rowgroup","rowheader","scrollbar","search","searchbox","separator",
-      "slider","spinbutton","status","switch","tab","table","tablist","tabpanel",
-      "term","textbox","timer","toolbar","tooltip","tree","treegrid","treeitem"
+      "alert", "alertdialog", "application", "article", "banner", "button", "cell", "checkbox",
+      "columnheader", "combobox", "complementary", "contentinfo", "definition", "dialog",
+      "directory", "document", "feed", "figure", "form", "grid", "gridcell", "group", "heading",
+      "img", "link", "list", "listbox", "listitem", "log", "main", "marquee", "math", "menu",
+      "menubar", "menuitem", "menuitemcheckbox", "menuitemradio", "navigation", "none",
+      "note", "option", "presentation", "progressbar", "radio", "radiogroup", "region",
+      "row", "rowgroup", "rowheader", "scrollbar", "search", "searchbox", "separator",
+      "slider", "spinbutton", "status", "switch", "tab", "table", "tablist", "tabpanel",
+      "term", "textbox", "timer", "toolbar", "tooltip", "tree", "treegrid", "treeitem"
     ]);
 
     const ARIA_REQUIRED_CHILDREN = {
       list: ["listitem"], listbox: ["option"],
-      menu: ["menuitem","menuitemcheckbox","menuitemradio"],
-      menubar: ["menuitem","menuitemcheckbox","menuitemradio"],
+      menu: ["menuitem", "menuitemcheckbox", "menuitemradio"],
+      menubar: ["menuitem", "menuitemcheckbox", "menuitemradio"],
       radiogroup: ["radio"], tablist: ["tab"], tree: ["treeitem"],
       treegrid: ["row"], grid: ["row"], table: ["row"],
-      row: ["cell","gridcell","columnheader","rowheader"]
+      row: ["cell", "gridcell", "columnheader", "rowheader"]
     };
 
     // ─── COLOUR UTILS ──────────────────────────────────────────────────────────
     function parseBgColor(el) {
       let node = el;
       while (node && node !== document.documentElement) {
-        const bg = getComputedStyle(node).backgroundColor;
-        const nums = bg.match(/[\d.]+/g);
+        const bg = getComputedStyle(node).backgroundColor;//"rgb(255,0,0)"
+        const nums = bg.match(/[\d.]+/g);//["255", "0", "0"]
         if (nums) {
-          const [r, g, b, a = 1] = nums.map(Number);
+          const [r, g, b, a = 1] = nums.map(Number);//["255", "0", "0"] → [255, 0, 0]
           if (parseFloat(a) > 0.05) return [r, g, b];
         }
-        node = node.parentElement;
+        node = node.parentElement;//onr level up in dom tree
       }
-      return [255, 255, 255];
+      return [255, 255, 255];//white bg
     }
 
     function getLuminance([r, g, b]) {
       return [r, g, b].reduce((acc, v, i) => {
         v /= 255;
-        v = v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
-        return acc + v * [0.2126, 0.7152, 0.0722][i];
+        v = v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);//g corr
+        return acc + v * [0.2126, 0.7152, 0.0722][i];//apply human eye weight and sum to get luminance
       }, 0);
     }
 
     function getContrastRatio(fg, bg) {
       const L1 = getLuminance(fg), L2 = getLuminance(bg);
-      return (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+      return (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);//light dark
     }
 
     function parseRGB(str) {
@@ -225,8 +225,75 @@ function initAccessibilityScanner() {
       return m ? m.map(Number) : null;
     }
 
-    // ─── HELPERS ───────────────────────────────────────────────────────────────
-    function visibleText(el) {
+    function suggestAccessibleColor(fg, bg, isLargeText) {
+      const target = isLargeText ? 3 : 4.5;
+
+      function colorDistance(c1, c2) {
+        return Math.sqrt(
+          (c1[0] - c2[0]) ** 2 +
+          (c1[1] - c2[1]) ** 2 +
+          (c1[2] - c2[2]) ** 2
+        );
+      }
+
+      function adjust([r, g, b], factor) {
+        return [
+          Math.max(0, Math.min(255, Math.round(r * factor))),
+          Math.max(0, Math.min(255, Math.round(g * factor))),
+          Math.max(0, Math.min(255, Math.round(b * factor)))
+        ];
+      }
+
+      let best = null;
+      let bestScore = -Infinity;
+
+      
+
+      // Try variations
+      for (let f = 0.5; f <= 2; f += 0.05) {
+        const c = adjust(fg, f);
+        const ratio = getContrastRatio(c, bg);
+
+        if (ratio < target) continue;
+
+        const similarity = colorDistance(c, fg);
+
+        // 🔥 Balance contrast + similarity
+        const score = ratio * 2 - similarity * 0.05;
+
+        if (score > bestScore) {
+          bestScore = score;
+          best = { color: c, ratio };
+        }
+      }
+
+      // fallback
+      if (!best) {
+        const black = [0, 0, 0];
+        const white = [255, 255, 255];
+
+        const r1 = getContrastRatio(black, bg);
+        const r2 = getContrastRatio(white, bg);
+
+        best = r1 > r2 ? { color: black, ratio: r1 } : { color: white, ratio: r2 };
+      }
+
+      function toHex([r, g, b]) {
+        return "#" + [r, g, b].map(x => x.toString(16).padStart(2, "0")).join("");
+      }
+
+      return {
+        color: toHex(best.color),
+        ratio: best.ratio.toFixed(2)
+      };
+
+
+    }
+
+
+
+    // ─── ───────────────────────────────────────────────────────────────
+    function visibleText(el) {//vis text in ele as used for constarct
       return (el.innerText || "").trim();
     }
 
@@ -242,14 +309,14 @@ function initAccessibilityScanner() {
       );
     }
 
-    // ─── HIGHLIGHT OVERLAY SYSTEM ─────────────────────────────────────────────
+    // ───  ─────────────────────────────────────────────
     // Each issue gets a numeric index. Elements store their issue indices.
     // A WeakMap maps element → { baseColor, baseOutline } for restore.
     const elementIssueMap = new Map(); // issueIndex → DOM element (or null)
-    const elementStateMap = new WeakMap(); // el → { outline, outlineOffset }
+    const elementStateMap = new WeakMap(); // el → { outline, outlineOffset } stors og state before hover highlight so we can restore it (the base issue outline stays via inline style, just the hover animation outline is removed on deactivate)
 
     // Inject keyframe animation into page head once
-    const animStyle = document.createElement("style");
+    const animStyle = document.createElement("style");//addcss for hover
     animStyle.id = "_a11y_anim";
     animStyle.textContent = `
       @keyframes _a11y_pulse {
@@ -271,7 +338,7 @@ function initAccessibilityScanner() {
     let floatingLabel = null;
     function getFloatingLabel() {
       if (!floatingLabel) {
-        floatingLabel = document.createElement("div");
+        floatingLabel = document.createElement("div");//only 1 floating label f whole page, we just move it around and change text
         floatingLabel.id = "_a11y_float_label";
         Object.assign(floatingLabel.style, {
           position: "fixed",
@@ -289,26 +356,26 @@ function initAccessibilityScanner() {
           lineHeight: "1.4",
           boxShadow: "0 2px 8px rgba(0,0,0,0.3)"
         });
-        document.body.appendChild(floatingLabel);
+        document.body.appendChild(floatingLabel);//add to pg
       }
       return floatingLabel;
     }
 
     function showFloatingLabel(el, title) {
-      const lbl = getFloatingLabel();
-      lbl.textContent = title;
-      lbl.style.display = "block";
+      const lbl = getFloatingLabel();//reuse the single floating label element, just change text and position
+      lbl.textContent = title;//get issue
+      lbl.style.display = "block";//make visible
       positionFloatingLabel(el);
     }
 
     function positionFloatingLabel(el) {
       const lbl = getFloatingLabel();
       if (!el || lbl.style.display === "none") return;
-      const rect = el.getBoundingClientRect();
+      const rect = el.getBoundingClientRect();//get pos of ele relative to viewport
       const panelWidth = 340;
       const margin = 6;
       let top = rect.top - 30;
-      let left = rect.left;
+      let left = rect.left;//plave right above ele aligned left
       // Keep within viewport (accounting for panel on right)
       const maxLeft = window.innerWidth - panelWidth - lbl.offsetWidth - margin;
       left = Math.min(Math.max(left, margin), maxLeft);
@@ -323,7 +390,7 @@ function initAccessibilityScanner() {
     }
 
     // Highlight an element when hovering the panel card
-    let activeHighlightEl = null;
+    let activeHighlightEl = null;//keep track of currently highlighted element so we can remove highlight when hover another issue or move mouse away from issue card
 
     function activateHighlight(el, title) {
       if (!el || !el.isConnected) return;
@@ -341,9 +408,9 @@ function initAccessibilityScanner() {
       }
 
       el.classList.add("_a11y_hover_active");
-      activeHighlightEl = el;
+      activeHighlightEl = el;//apply highlight effect
 
-      // Scroll element into view if off-screen (smooth, center)
+      // Scroll element into view if off-screen 
       const rect = el.getBoundingClientRect();
       const inView = rect.top >= 0 && rect.bottom <= window.innerHeight;
       if (!inView) {
@@ -355,7 +422,7 @@ function initAccessibilityScanner() {
 
     function deactivateHighlight(el) {
       if (!el) return;
-      el.classList.remove("_a11y_hover_active");
+      el.classList.remove("_a11y_hover_active");//remove hlight
 
       // Restore original outline (the base issue outline stays via inline style)
       const saved = elementStateMap.get(el);
@@ -371,7 +438,7 @@ function initAccessibilityScanner() {
       hideFloatingLabel();
     }
 
-    const highlighted = new WeakSet();
+    const highlighted = new WeakSet();//track ele already hlighted so prevent dupicate
 
     function highlight(el, color, msg) {
       if (!highlighted.has(el)) {
@@ -385,6 +452,317 @@ function initAccessibilityScanner() {
 
     const issueColors = { critical: "#dc2626", moderate: "#d97706" };
 
+    // ─── SMART SUGGESTION ENGINE (no API — fully client-side) ────────────────
+
+    function esc(str) {
+      return String(str)
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function elAttrs(el, ...names) {
+      if (!el) return {};
+      const out = {};
+      names.forEach(n => { if (el.hasAttribute(n)) out[n] = el.getAttribute(n); });
+      return out;
+    }
+
+    function elTag(el) { return el ? el.tagName.toLowerCase() : ""; }
+
+    function elSnippet(el) {
+      if (!el) return "";
+      const tag = elTag(el);
+      const id = el.id ? ` id="${el.id}"` : "";
+      const cls = el.className && typeof el.className === "string" && el.className.trim()
+        ? ` class="${el.className.trim().split(/\s+/).slice(0, 2).join(" ")}"` : "";
+      const attrs = Array.from(el.attributes)
+        .filter(a => !["style"].includes(a.name))
+        .map(a => ` ${esc(a.name)}="${esc(a.value)}"`)
+        .slice(0, 6).join("");
+      const inner = (el.innerHTML || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+      return `&lt;${tag}${esc(id)}${esc(cls)}${attrs}&gt;${inner ? esc(inner) + "…" : ""}&lt;/${tag}&gt;`;
+    }
+
+    function codeBlock(code) {
+      return `<pre style="margin:6px 0;padding:8px;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:6px;font-size:11px;line-height:1.6;overflow-x:auto;white-space:pre-wrap;word-break:break-word;color:#1e293b">${esc(code)}</pre>`;
+    }
+
+    function suggestionHTML(title, explanation, code) {
+      return `
+        <div style="margin-top:8px;padding:10px;background:#f0fdf4;border:1px solid #86efac;border-radius:6px">
+          <div style="font-size:11px;font-weight:700;color:#166534;margin-bottom:4px">💡 Smart Suggestion</div>
+          <div style="font-size:12px;color:#374151;line-height:1.6;margin-bottom:6px">${explanation}</div>
+          ${code ? codeBlock(code) : ""}
+        </div>`;
+    }
+
+    function generateSmartSuggestion(issue, el) {
+      const key = issue.key;
+      const tag = elTag(el);
+      const src = el ? (el.getAttribute("src") || "") : "";
+      const filename = src.split("/").pop().split("?")[0];
+      const elId = el ? (el.id || "") : "";
+      const elCls = el && typeof el.className === "string" ? el.className.trim().split(/\s+/)[0] : "";
+      const selector = elId ? `#${elId}` : elCls ? `.${elCls}` : tag || "element";
+      const innerText = el ? (el.innerText || "").trim().slice(0, 60) : "";
+
+      // ── Per-issue smart logic ───────────────────────────────────────────────
+
+      if (key === "IMG_ALT") {
+        const guessedAlt = filename
+          ? filename.replace(/[-_]/g, " ").replace(/\.(jpe?g|png|gif|svg|webp|bmp)$/i, "").trim()
+          : "";
+        const altSuggestion = guessedAlt ? `"${guessedAlt}"` : `"Describe what this image shows"`;
+        return suggestionHTML(
+          "Add descriptive alt text",
+          `This <code>&lt;img&gt;</code> has no <code>alt</code> attribute. Add one that describes the image's content or purpose. If it is purely decorative, use <code>alt=""</code>.`,
+          `<img src="${src}" alt=${altSuggestion}>`
+        );
+      }
+
+      if (key === "IMG_ALT_FILENAME") {
+        const current = el ? el.getAttribute("alt") : "";
+        const cleaned = current.replace(/[-_]/g, " ").replace(/\.(jpe?g|png|gif|svg|webp|bmp)$/i, "").trim();
+        return suggestionHTML(
+          "Replace filename with a real description",
+          `The current alt <code>"${esc(current)}"</code> is a filename, not a description. Replace it with meaningful text that conveys the image's purpose.`,
+          `<img src="${src}" alt="${cleaned || "Describe what this image shows"}">`
+        );
+      }
+
+      if (key === "VIDEO_CAPTIONS") {
+        const videoSrc = src || (el ? (el.querySelector("source")?.src || "") : "");
+        const baseName = videoSrc.split("/").pop().replace(/\.\w+$/, "") || "video";
+        return suggestionHTML(
+          "Add a captions track",
+          `Add a <code>&lt;track&gt;</code> element with <code>kind="captions"</code> inside this <code>&lt;video&gt;</code>. Create a <code>.vtt</code> file with timed captions.`,
+          `<video${src ? ` src="${src}"` : ""} controls>\n  <track kind="captions" src="${baseName}-captions.vtt" srclang="en" label="English">\n</video>`
+        );
+      }
+
+      if (key === "AUDIO_TRANSCRIPT") {
+        return suggestionHTML(
+          "Link a transcript near the audio",
+          `Place a visible link to a text transcript immediately after the <code>&lt;audio&gt;</code> element so all users can access the content.`,
+          `<audio src="${src}" controls></audio>\n<p><a href="${src.replace(/\.\w+$/, "")}-transcript.html">Read transcript</a></p>`
+        );
+      }
+
+      if (key === "COLOR_CONTRAST") {
+        const extra = issue.extra || {};
+        const suggested = extra.suggestedColor || "#000000";
+        const ratio = extra.newRatio || "?";
+        const fgRgb = extra.fg ? extra.fg : null;
+        const prop = fgRgb ? "color" : "color";
+        return suggestionHTML(
+          "Use a higher-contrast colour",
+          `The current contrast ratio is <strong>${extra.currentRatio || "?"}:1</strong> (minimum required: <strong>${extra.required || "4.5"}:1</strong>). Change the text colour to <strong style="color:${suggested}">${suggested}</strong> to achieve a <strong>${ratio}:1</strong> ratio.`,
+          `/* On ${selector} */\n${prop}: ${suggested};`
+        );
+      }
+
+      if (key === "NO_TEXT_RESIZE") {
+        const style = el ? getComputedStyle(el) : null;
+        const pxSize = style ? style.fontSize : "16px";
+        const remSize = style ? (parseFloat(style.fontSize) / 16).toFixed(3).replace(/\.?0+$/, "") + "rem" : "1rem";
+        return suggestionHTML(
+          "Switch from px to rem",
+          `The font-size is set in <code>px</code> (${pxSize}), which overrides the user's browser font preference. Use <code>rem</code> instead so text scales correctly.`,
+          `/* Instead of: font-size: ${pxSize}; */\n${selector} {\n  font-size: ${remSize}; /* = ${pxSize} at default browser size */\n}`
+        );
+      }
+
+      if (key === "SKIP_LINK") {
+        const firstFocusable = document.querySelector("a,button,[tabindex]");
+        const mainId = document.querySelector("main")?.id || "main-content";
+        return suggestionHTML(
+          "Add a skip link as the first focusable element",
+          `Insert a visually-hidden skip link before all other content. It becomes visible on keyboard focus, letting users jump past repetitive navigation.`,
+          `<!-- First child of <body> -->\n<a href="#${mainId}" class="skip-link">Skip to main content</a>\n\n<!-- CSS -->\n.skip-link {\n  position: absolute;\n  left: -9999px;\n}\n.skip-link:focus {\n  left: 0;\n  top: 0;\n  z-index: 9999;\n  padding: 8px 16px;\n  background: #005fcc;\n  color: #fff;\n}`
+        );
+      }
+
+      if (key === "KEYBOARD_INACCESSIBLE") {
+        const hasClick = el && (el.onclick || el.getAttribute("onclick"));
+        const role = el ? el.getAttribute("role") : "";
+        return suggestionHTML(
+          "Make this element keyboard-operable",
+          `This <code>&lt;${tag}&gt;</code> is interactive but unreachable by keyboard. Either replace it with a native <code>&lt;button&gt;</code>, or add <code>tabindex="0"</code>, a <code>role</code>, and a <code>keydown</code> handler.`,
+          `<!-- Option A: use a native button -->\n<button class="${elCls || "your-class"}">${innerText || "Label"}</button>\n\n<!-- Option B: keep the ${tag} -->\n<${tag} role="button" tabindex="0"\n  onclick="handleAction()"\n  onkeydown="if(event.key==='Enter'||event.key===' ')handleAction()">\n  ${innerText || "Label"}\n</${tag}>`
+        );
+      }
+
+      if (key === "TABINDEX_POSITIVE") {
+        const tabVal = el ? el.getAttribute("tabindex") : "2";
+        return suggestionHTML(
+          "Remove positive tabindex",
+          `<code>tabindex="${tabVal}"</code> creates an artificial tab order that confuses keyboard users. Use <code>tabindex="0"</code> to include the element in the natural DOM order, or reorder the DOM itself.`,
+          `<!-- Before -->\n<${tag} tabindex="${tabVal}">…</${tag}>\n\n<!-- After -->\n<${tag} tabindex="0">…</${tag}>`
+        );
+      }
+
+      if (key === "FOCUS_VISIBLE") {
+        return suggestionHTML(
+          "Restore a visible focus ring",
+          `<code>outline: none</code> removes the focus indicator for keyboard users. Replace it with a custom visible style using <code>:focus-visible</code> so it only shows for keyboard (not mouse) focus.`,
+          `/* Remove this: */\n${selector}:focus { outline: none; }\n\n/* Add this instead: */\n${selector}:focus-visible {\n  outline: 3px solid #005fcc;\n  outline-offset: 2px;\n  border-radius: 2px;\n}`
+        );
+      }
+
+      if (key === "AUTOPLAY") {
+        return suggestionHTML(
+          "Remove autoplay or add a pause control",
+          `Autoplaying media disorients screen-reader users and violates WCAG 2.2.2. Remove the <code>autoplay</code> attribute, or add a clearly labelled pause button that is reachable within 3 seconds.`,
+          `<!-- Remove autoplay: -->\n<${tag} controls src="${src}"></${tag}>\n\n<!-- Or add a pause button: -->\n<button onclick="document.querySelector('${selector}').pause()">Pause media</button>`
+        );
+      }
+
+      if (key === "LANG_MISSING") {
+        const detected = (document.documentElement.innerText || "").slice(0, 200);
+        const likelyLang = /[\u0900-\u097F]/.test(detected) ? "hi"
+          : /[\u0600-\u06FF]/.test(detected) ? "ar"
+          : /[\u4E00-\u9FFF]/.test(detected) ? "zh"
+          : "en";
+        return suggestionHTML(
+          "Add lang attribute to &lt;html&gt;",
+          `The <code>&lt;html&gt;</code> element has no <code>lang</code> attribute. Screen readers need this to select the correct language voice. Based on the page content, the likely language is <strong>${likelyLang}</strong>.`,
+          `<html lang="${likelyLang}">`
+        );
+      }
+
+      if (key === "INPUT_LABEL") {
+        const inputType = el ? (el.getAttribute("type") || "text") : "text";
+        const inputName = el ? (el.getAttribute("name") || el.getAttribute("placeholder") || inputType) : inputType;
+        const labelText = inputName.replace(/[-_]/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+        const uniqueId = `field-${inputName.replace(/\s+/g, "-").toLowerCase()}`;
+        return suggestionHTML(
+          "Associate a &lt;label&gt; with this input",
+          `This <code>&lt;input type="${inputType}"&gt;</code> has no accessible label. Use a <code>&lt;label for="…"&gt;</code> linked by matching <code>id</code>, or add <code>aria-label</code> if a visible label is not feasible.`,
+          `<!-- Option A: visible label -->\n<label for="${uniqueId}">${labelText}</label>\n<input type="${inputType}" id="${uniqueId}" name="${inputName}">\n\n<!-- Option B: hidden label -->\n<input type="${inputType}" aria-label="${labelText}">`
+        );
+      }
+
+      if (key === "INPUT_AUTOCOMPLETE") {
+        const type = el ? (el.getAttribute("type") || "text") : "text";
+        const name = el ? (el.getAttribute("name") || "") : "";
+        const acMap = {
+          email: "email", tel: "tel", phone: "tel",
+          password: "current-password", "new-password": "new-password",
+          name: "name", fname: "given-name", lname: "family-name",
+          address: "street-address", zip: "postal-code", city: "address-level2",
+          country: "country", bday: "bday", url: "url"
+        };
+        const guessed = acMap[type] || acMap[name.toLowerCase()] || "on";
+        return suggestionHTML(
+          "Add autocomplete attribute",
+          `This <code>&lt;input type="${type}"&gt;</code> collects personal data but lacks <code>autocomplete</code>. This attribute helps users with cognitive disabilities and motor impairments by enabling autofill.`,
+          `<input type="${type}" autocomplete="${guessed}"${elId ? ` id="${elId}"` : ""}>`
+        );
+      }
+
+      if (key === "BUTTON_NAME") {
+        const svgTitle = el ? el.querySelector("svg title")?.textContent : "";
+        const ariaLabel = svgTitle || innerText || "Describe button action";
+        return suggestionHTML(
+          "Give this button an accessible name",
+          `This button contains only an icon with no text label. Add <code>aria-label</code> describing its action, and mark the icon as hidden from assistive tech with <code>aria-hidden="true"</code>.`,
+          `<button aria-label="${ariaLabel}">\n  <svg aria-hidden="true" focusable="false">…</svg>\n</button>`
+        );
+      }
+
+      if (key === "LINK_TEXT") {
+        const href = el ? (el.getAttribute("href") || "#") : "#";
+        const hrefLabel = href.replace(/[-_/]/g, " ").replace(/\.\w+$/, "").trim().slice(-40) || "destination";
+        return suggestionHTML(
+          "Add descriptive text to this link",
+          `This <code>&lt;a&gt;</code> has no accessible text, making it meaningless for screen-reader users. Add visible text, or at minimum an <code>aria-label</code> describing where the link goes.`,
+          `<!-- Option A: visible text -->\n<a href="${href}">Go to ${esc(hrefLabel)}</a>\n\n<!-- Option B: icon link with label -->\n<a href="${href}" aria-label="${esc(hrefLabel)}">\n  <svg aria-hidden="true">…</svg>\n</a>`
+        );
+      }
+
+      if (key === "TITLE_MISSING") {
+        const h1 = document.querySelector("h1")?.innerText?.trim() || "";
+        const domain = window.location.hostname.replace(/^www\./, "");
+        const suggested = h1 ? `${h1} — ${domain}` : `Page title — ${domain}`;
+        return suggestionHTML(
+          "Add a descriptive &lt;title&gt; in &lt;head&gt;",
+          `The page has no <code>&lt;title&gt;</code>. Screen readers announce it on load and it appears in browser tabs and bookmarks. Include the page name and site name.`,
+          `<head>\n  <title>${esc(suggested)}</title>\n</head>`
+        );
+      }
+
+      if (key === "MISSING_ROLE") {
+        const interactive = ["click", "mousedown", "touchstart"].some(e => el && el.getAttribute("on" + e));
+        const role = interactive ? "button" : "region";
+        return suggestionHTML(
+          "Add an ARIA role",
+          `This <code>&lt;${tag}&gt;</code> is used interactively but has no <code>role</code>, so assistive technologies cannot announce its purpose. Add the appropriate role and make it focusable.`,
+          `<${tag} role="${role}" tabindex="0"\n  aria-label="${innerText || "Describe purpose"}">\n  ${innerText || "…"}\n</${tag}>`
+        );
+      }
+
+      if (key === "DUPLICATE_ID") {
+        const dupId = el ? el.id : "duplicate-id";
+        const allEls = document.querySelectorAll(`#${CSS.escape(dupId)}`);
+        return suggestionHTML(
+          "Make every id unique on the page",
+          `The id <code>"${esc(dupId)}"</code> appears <strong>${allEls.length} times</strong> on this page. ARIA relationships (labelledby, describedby) break when ids are duplicated. Rename each occurrence uniquely.`,
+          `<!-- Each id must be unique -->\n<input id="${esc(dupId)}-1">\n<input id="${esc(dupId)}-2">\n\n<!-- Update matching labels/aria refs too -->\n<label for="${esc(dupId)}-1">Field one</label>`
+        );
+      }
+
+      if (key === "INVALID_ARIA_ROLE") {
+        const badRole = el ? el.getAttribute("role") : "unknown";
+        return suggestionHTML(
+          "Replace with a valid WAI-ARIA role",
+          `<code>role="${esc(badRole)}"</code> is not a valid WAI-ARIA role and will be ignored or misread by screen readers. Pick the closest valid role from the list below.`,
+          `<!-- Common valid roles: -->\n<!-- button, link, checkbox, radio, textbox -->\n<!-- dialog, alertdialog, navigation, main -->\n<!-- list, listitem, table, row, cell -->\n\n<${tag} role="button" tabindex="0">…</${tag}>`
+        );
+      }
+
+      if (key === "ARIA_REQUIRED_CHILD") {
+        const role = el ? el.getAttribute("role") : "list";
+        const childMap = { list: "listitem", listbox: "option", menu: "menuitem", tablist: "tab", tree: "treeitem", grid: "row", table: "row" };
+        const required = childMap[role] || "listitem";
+        return suggestionHTML(
+          `Add required child role="${required}"`,
+          `An element with <code>role="${esc(role)}"</code> must have direct children with <code>role="${required}"</code>. Without them, assistive technologies cannot interpret the widget structure.`,
+          `<${tag} role="${esc(role)}">\n  <li role="${required}">First item</li>\n  <li role="${required}">Second item</li>\n</${tag}>`
+        );
+      }
+
+      if (key === "NO_LANDMARK") {
+        const hasMain = !!document.querySelector("main, [role='main']");
+        const hasNav  = !!document.querySelector("nav, [role='navigation']");
+        const hasHeader = !!document.querySelector("header, [role='banner']");
+        const missing = [!hasHeader && "header", !hasNav && "nav", !hasMain && "main"].filter(Boolean);
+        return suggestionHTML(
+          "Add landmark elements",
+          `The page is missing key landmark regions: <strong>${missing.join(", ")}</strong>. Screen-reader users rely on landmarks for fast page navigation.`,
+          `<body>\n  <header><!-- site logo, top nav --></header>\n\n  <nav aria-label="Main navigation">\n    <!-- nav links -->\n  </nav>\n\n  <main id="main-content">\n    <!-- primary content -->\n  </main>\n\n  <footer><!-- footer links --></footer>\n</body>`
+        );
+      }
+
+      // Generic fallback
+      return suggestionHTML(
+        issue.title,
+        `Based on the detected element <code>${elSnippet(el) || "&lt;" + tag + "&gt;"}</code>, apply the fix below.`,
+        issue.code || "// See WCAG " + issue.wcag + " for detailed guidance."
+      );
+    }
+
+    function showSmartSuggestion(issue, el, outputEl, btn) {
+      if (outputEl.dataset.shown === "1") {
+        // Toggle off
+        outputEl.innerHTML = "";
+        outputEl.dataset.shown = "0";
+        btn.textContent = "✨ Show Smart Suggestion";
+        return;
+      }
+      outputEl.innerHTML = generateSmartSuggestion(issue, el);
+      outputEl.dataset.shown = "1";
+      btn.textContent = "✨ Hide Suggestion";
+    }
+
     function addIssue(key, el, extra) {
       const def = ISSUES[key];
       if (!def) return;
@@ -394,7 +772,7 @@ function initAccessibilityScanner() {
       if (el) highlight(el, issueColors[def.severity] || "#6b7280", def.fix);
     }
 
-    // ─── CHECKS (unchanged logic) ─────────────────────────────────────────────
+    // ─── ─────────────────────────────────────────────
     function checkImages() {
       document.querySelectorAll("img").forEach(el => {
         if (!isVisible(el)) return;
@@ -424,7 +802,7 @@ function initAccessibilityScanner() {
     }
 
     function checkContrast() {
-      const SKIP_TAGS = new Set(["SCRIPT","STYLE","META","HEAD","HTML","BODY","SVG","NOSCRIPT","CANVAS"]);
+      const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "META", "HEAD", "HTML", "BODY", "SVG", "NOSCRIPT", "CANVAS"]);
       document.querySelectorAll("*").forEach(el => {
         if (SKIP_TAGS.has(el.tagName)) return;
         if (!isVisible(el)) return;
@@ -438,8 +816,23 @@ function initAccessibilityScanner() {
         const fontSize = parseFloat(style.fontSize);
         const fontWeight = parseInt(style.fontWeight);
         const isLarge = fontSize >= 18 || (fontSize >= 14 && fontWeight >= 700);
-        if (ratio < (isLarge ? 3 : 4.5))
-          addIssue("COLOR_CONTRAST", el, `ratio ${ratio.toFixed(2)}:1`);
+        /*if (ratio < (isLarge ? 3 : 4.5))
+          addIssue("COLOR_CONTRAST", el, `ratio ${ratio.toFixed(2)}:1`);*/
+        if (ratio < (isLarge ? 3 : 4.5)) {
+          const suggestion = suggestAccessibleColor(fgRaw, bgResolved, isLarge);
+
+          const problemText = isLarge
+            ? "Contrast is below 3:1 required for large text. Users with low vision may struggle to read it."
+            : "Contrast is below 4.5:1 required for normal text. This can make content unreadable for many users.";
+
+          addIssue("COLOR_CONTRAST", el, {
+            currentRatio: ratio.toFixed(2),
+            required: isLarge ? "3:1" : "4.5:1",
+            problem: problemText,
+            suggestedColor: suggestion.color,
+            newRatio: suggestion.ratio
+          });
+        }
       });
     }
 
@@ -451,9 +844,9 @@ function initAccessibilityScanner() {
               if (rule.style && rule.style.fontSize && rule.style.fontSize.includes("px"))
                 if (parseFloat(rule.style.fontSize) < 16) addIssue("NO_TEXT_RESIZE", document.body);
             });
-          } catch {}
+          } catch { }
         });
-      } catch {}
+      } catch { }
     }
 
     function checkSkipLink() {
@@ -468,7 +861,7 @@ function initAccessibilityScanner() {
     }
 
     function checkKeyboard() {
-      const NATIVE_FOCUSABLE = new Set(["BUTTON","A","INPUT","SELECT","TEXTAREA","SUMMARY","AUDIO","VIDEO"]);
+      const NATIVE_FOCUSABLE = new Set(["BUTTON", "A", "INPUT", "SELECT", "TEXTAREA", "SUMMARY", "AUDIO", "VIDEO"]);
 
       document.querySelectorAll("[onclick]").forEach(el => {
         if (!isVisible(el)) return;
@@ -481,10 +874,10 @@ function initAccessibilityScanner() {
       });
 
       const INTERACTIVE_PATTERNS = [
-        "div[class*='btn']","div[class*='button']","span[class*='btn']",
-        "div[class*='clickable']","div[class*='trigger']","li[class*='tab']",
-        "div[class*='tab']:not([role])","div[class*='accordion']",
-        "div[class*='dropdown']","div[class*='toggle']"
+        "div[class*='btn']", "div[class*='button']", "span[class*='btn']",
+        "div[class*='clickable']", "div[class*='trigger']", "li[class*='tab']",
+        "div[class*='tab']:not([role])", "div[class*='accordion']",
+        "div[class*='dropdown']", "div[class*='toggle']"
       ].join(",");
       try {
         document.querySelectorAll(INTERACTIVE_PATTERNS).forEach(el => {
@@ -492,7 +885,7 @@ function initAccessibilityScanner() {
           if (!el.hasAttribute("tabindex") && !NATIVE_FOCUSABLE.has(el.tagName))
             addIssue("KEYBOARD_INACCESSIBLE", el);
         });
-      } catch {}
+      } catch { }
 
       document.querySelectorAll("[tabindex]").forEach(el => {
         const ti = parseInt(el.getAttribute("tabindex"));
@@ -517,14 +910,14 @@ function initAccessibilityScanner() {
                 if (!rule.selectorText) return;
                 const sel = rule.selectorText.toLowerCase();
                 if ((sel.includes(":focus") || sel.includes(":focus-visible")) &&
-                    rule.style && (rule.style.outline === "none" || rule.style.outline === "0" ||
+                  rule.style && (rule.style.outline === "none" || rule.style.outline === "0" ||
                     rule.style.outlineWidth === "0px"))
                   suppressedOutline = true;
               });
-            } catch {}
+            } catch { }
           });
           if (suppressedOutline) addIssue("FOCUS_VISIBLE", el);
-        } catch {}
+        } catch { }
       });
 
       document.getElementById(testId) && document.getElementById(testId).remove();
@@ -537,8 +930,8 @@ function initAccessibilityScanner() {
     }
 
     function checkInputs() {
-      const SKIP_TYPES = new Set(["hidden","submit","reset","button","image","range","color","file"]);
-      const PERSONAL_TYPES = new Set(["email","tel","url","text","password","number"]);
+      const SKIP_TYPES = new Set(["hidden", "submit", "reset", "button", "image", "range", "color", "file"]);
+      const PERSONAL_TYPES = new Set(["email", "tel", "url", "text", "password", "number"]);
       const PERSONAL_NAME_RE = /email|phone|tel|name|address|city|zip|postal|pass|birth|card/i;
 
       document.querySelectorAll("input,select,textarea").forEach(el => {
@@ -609,7 +1002,7 @@ function initAccessibilityScanner() {
 
     function checkLandmarks() {
       const hasMain = document.querySelector("main,[role='main']");
-      const hasNav  = document.querySelector("nav,[role='navigation']");
+      const hasNav = document.querySelector("nav,[role='navigation']");
       if (!hasMain || !hasNav) addIssue("NO_LANDMARK", document.body);
     }
 
@@ -622,7 +1015,7 @@ function initAccessibilityScanner() {
             try {
               const el = document.querySelector(n.target[0]);
               if (el) highlight(el, "#7c3aed", v.description);
-            } catch {}
+            } catch { }
           });
         });
         cb();
@@ -674,7 +1067,7 @@ function initAccessibilityScanner() {
 
     // ─── RENDER ISSUES WITH HOVER WIRING ─────────────────────────────────────
     function renderIssues() {
-      const PRINCIPLES = ["Perceivable","Operable","Understandable","Robust"];
+      const PRINCIPLES = ["Perceivable", "Operable", "Understandable", "Robust"];
       const byPrinciple = {};
       PRINCIPLES.forEach(p => byPrinciple[p] = []);
 
@@ -695,7 +1088,7 @@ function initAccessibilityScanner() {
             seen.add(key);
             // Try to get the first affected element
             let el = null;
-            try { el = document.querySelector(v.nodes[0].target[0]); } catch {}
+            try { el = document.querySelector(v.nodes[0].target[0]); } catch { }
             byPrinciple["Robust"].push({
               key, principle: "Robust", issueIdx: -1,
               severity: v.impact === "critical" ? "critical" : "moderate",
@@ -722,16 +1115,16 @@ function initAccessibilityScanner() {
           <div style="margin-bottom:4px">
             <div style="padding:10px 0 4px;font-size:10px;font-weight:700;color:#9ca3af;letter-spacing:0.07em;text-transform:uppercase">${p}</div>
             ${group.map(i => {
-              const hasEl = i.el && i.el.isConnected;
-              const hoverHint = hasEl
-                ? `title="Hover to highlight on page · Click to scroll to element"`
-                : "";
-              const cursorStyle = hasEl ? "cursor:pointer;" : "";
-              const hoverBorder = hasEl
-                ? `border-left:3px solid ${issueColors[i.severity] || "#9ca3af"};`
-                : "";
+          const hasEl = i.el && i.el.isConnected;
+          const hoverHint = hasEl
+            ? `title="Hover to highlight on page · Click to scroll to element"`
+            : "";
+          const cursorStyle = hasEl ? "cursor:pointer;" : "";
+          const hoverBorder = hasEl
+            ? `border-left:3px solid ${issueColors[i.severity] || "#9ca3af"};`
+            : "";
 
-              return `
+          return `
               <details
                 data-issue-key="${i.key}"
                 style="margin-bottom:6px;border-radius:8px;border:1px solid #e5e7eb;${hoverBorder}background:#fff;overflow:hidden;transition:border 0.15s"
@@ -746,16 +1139,52 @@ function initAccessibilityScanner() {
                 <div style="padding:10px 12px;border-top:1px solid #f3f4f6;font-size:12px;color:#4b5563;line-height:1.6">
                   ${hasEl ? `<div style="font-size:11px;color:#6b7280;margin-bottom:6px;padding:4px 8px;background:#f8fafc;border-radius:4px;border:1px solid #e5e7eb">
                     <strong style="color:#374151">Element:</strong>
-                    <code style="font-size:10px;margin-left:4px">&lt;${i.el.tagName.toLowerCase()}${i.el.id ? ' id="'+i.el.id+'"' : ""}${i.el.className && typeof i.el.className === "string" ? ' class="'+i.el.className.trim().split(/\s+/).slice(0,2).join(" ")+'"' : ""}&gt;</code>
+                    <code style="font-size:10px;margin-left:4px">&lt;${i.el.tagName.toLowerCase()}${i.el.id ? ' id="' + i.el.id + '"' : ""}${i.el.className && typeof i.el.className === "string" ? ' class="' + i.el.className.trim().split(/\s+/).slice(0, 2).join(" ") + '"' : ""}&gt;</code>
                   </div>` : ""}
                   <p style="margin:0 0 6px;color:#374151">${i.why}</p>
-                  ${i.extra ? `<p style="margin:0 0 6px;font-family:monospace;font-size:11px;color:#6b7280;word-break:break-all">${i.extra}</p>` : ""}
-                  <p style="margin:0 0 8px"><strong style="color:#111827">Fix:</strong> ${i.fix}</p>
-                  <pre style="margin:0;padding:8px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:6px;overflow-x:auto;font-size:11px;line-height:1.5;color:#1e293b;white-space:pre-wrap;word-break:break-word">${i.code}</pre>
+
+${i.key === "COLOR_CONTRAST" && i.extra ? `
+  <div style="margin-top:8px;padding:10px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:6px">
+
+    <div style="font-size:12px;margin-bottom:6px">
+      <strong>Current contrast:</strong> ${i.extra.currentRatio}:1  
+      <span style="color:#9ca3af">(Required: ${i.extra.required})</span>
+    </div>
+
+    <div style="font-size:12px;color:#b91c1c;margin-bottom:8px">
+      ⚠️ ${i.extra.problem}
+    </div>
+
+    <div style="padding:8px;background:#ecfeff;border:1px solid #67e8f9;border-radius:6px">
+      <strong>💡 Suggested Fix:</strong><br>
+      Use color 
+      <span style="color:${i.extra.suggestedColor};font-weight:bold">
+        ${i.extra.suggestedColor}
+      </span><br>
+      New ratio: ${i.extra.newRatio}:1
+    </div>
+
+  </div>
+` : ""}
+
+${i.key !== "COLOR_CONTRAST" ? `
+  <p style="margin:0 0 8px"><strong style="color:#111827">Fix:</strong> ${i.fix}</p>
+
+  <pre style="margin:0;padding:8px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:6px;overflow-x:auto;font-size:11px;line-height:1.5;color:#1e293b;white-space:pre-wrap;word-break:break-word">
+    ${i.code}
+  </pre>
+` : ""}
+                 
+                  <p style="margin:0 0 6px;font-family:monospace;font-size:11px;color:#6b7280;word-break:break-all">
+    ${i.extra}
+  </p>
+
                   ${hasEl ? `<button data-scroll-key="${i.key}" style="margin-top:8px;width:100%;padding:5px 8px;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:6px;cursor:pointer;font-size:11px;font-weight:600;color:#475569">&#x21B3; Scroll to element on page</button>` : ""}
+                  <button data-ai-key="${i.key}" style="margin-top:6px;width:100%;padding:6px 8px;background:linear-gradient(135deg,#6366f1,#8b5cf6);border:none;border-radius:6px;cursor:pointer;font-size:11px;font-weight:700;color:#fff;letter-spacing:0.02em">✨ Ask AI for a specific fix</button>
+                  <div data-ai-output="${i.key}" style="margin-top:6px;font-size:12px;color:#374151;line-height:1.6"></div>
                 </div>
               </details>`;
-            }).join("")}
+        }).join("")}
           </div>
         `;
       }).join("");
@@ -768,10 +1197,10 @@ function initAccessibilityScanner() {
       const label = scoreLabel(score);
 
       const critCount = [...new Set(issues.filter(i => i.severity === "critical").map(i => i.key))].length;
-      const modCount  = [...new Set(issues.filter(i => i.severity === "moderate").map(i => i.key))].length;
+      const modCount = [...new Set(issues.filter(i => i.severity === "moderate").map(i => i.key))].length;
 
-      const PRINCIPLES = ["Perceivable","Operable","Understandable","Robust"];
-      const PCOLORS = { Perceivable:"#1d4ed8", Operable:"#15803d", Understandable:"#a16207", Robust:"#7e22ce" };
+      const PRINCIPLES = ["Perceivable", "Operable", "Understandable", "Robust"];
+      const PCOLORS = { Perceivable: "#1d4ed8", Operable: "#15803d", Understandable: "#a16207", Robust: "#7e22ce" };
 
       const principleCount = {};
       const seenKeys = new Set();
@@ -799,105 +1228,105 @@ function initAccessibilityScanner() {
       });
 
       function generatePDFReport() {
-  const { jsPDF } = window.jspdf;
-  const doc = new jsPDF();
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF();
 
-  let y = 10;
+        let y = 10;
 
-  const score = getScore();
+        const score = getScore();
 
-  // ─── HEADER ─────────────────────────────
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(16);
-  doc.text("WCAG Accessibility Report", 10, y);
+        // ─── HEADER ─────────────────────────────
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(16);
+        doc.text("WCAG Accessibility Report", 10, y);
 
-  y += 8;
+        y += 8;
 
-  doc.setFontSize(10);
-  doc.setFont("helvetica", "normal");
-  doc.text(`URL: ${window.location.href}`, 10, y);
+        doc.setFontSize(10);
+        doc.setFont("helvetica", "normal");
+        doc.text(`URL: ${window.location.href}`, 10, y);
 
-  y += 6;
-  doc.text(`Score: ${score}/100`, 10, y);
+        y += 6;
+        doc.text(`Score: ${score}/100`, 10, y);
 
-  y += 10;
+        y += 10;
 
-  // ─── GROUP ISSUES (REMOVE DUPLICATES) ─────────────────────────
-  const uniqueIssues = {};
-  issues.forEach(i => {
-    if (!uniqueIssues[i.key]) {
-      uniqueIssues[i.key] = i;
-    }
-  });
+        // ─── GROUP ISSUES (REMOVE DUPLICATES) ─────────────────────────
+        const uniqueIssues = {};
+        issues.forEach(i => {
+          if (!uniqueIssues[i.key]) {
+            uniqueIssues[i.key] = i;
+          }
+        });
 
-  const grouped = Object.values(uniqueIssues);
+        const grouped = Object.values(uniqueIssues);
 
-  // ─── SUMMARY ───────────────────────────
-  const critical = grouped.filter(i => i.severity === "critical").length;
-  const moderate = grouped.filter(i => i.severity === "moderate").length;
+        // ─── SUMMARY ───────────────────────────
+        const critical = grouped.filter(i => i.severity === "critical").length;
+        const moderate = grouped.filter(i => i.severity === "moderate").length;
 
-  doc.setFont("helvetica", "bold");
-  doc.text("Summary:", 10, y);
+        doc.setFont("helvetica", "bold");
+        doc.text("Summary:", 10, y);
 
-  y += 6;
+        y += 6;
 
-  doc.setFont("helvetica", "normal");
-  doc.text(`Critical Issues: ${critical}`, 10, y);
-  y += 5;
-  doc.text(`Moderate Issues: ${moderate}`, 10, y);
+        doc.setFont("helvetica", "normal");
+        doc.text(`Critical Issues: ${critical}`, 10, y);
+        y += 5;
+        doc.text(`Moderate Issues: ${moderate}`, 10, y);
 
-  y += 10;
+        y += 10;
 
-  // ─── LIMIT ISSUES (IMPORTANT) ─────────────────────────
-  const MAX_ISSUES = 15;   // 🔥 change this if needed
-  const selectedIssues = grouped.slice(0, MAX_ISSUES);
+        // ─── LIMIT ISSUES (IMPORTANT) ─────────────────────────
+        const MAX_ISSUES = 15;   // 🔥 change this if needed
+        const selectedIssues = grouped.slice(0, MAX_ISSUES);
 
-  doc.setFont("helvetica", "bold");
-  doc.text("Top Issues:", 10, y);
+        doc.setFont("helvetica", "bold");
+        doc.text("Top Issues:", 10, y);
 
-  y += 8;
+        y += 8;
 
-  // ─── PRINT ISSUES (SHORT FORMAT) ──────────────────────
-  selectedIssues.forEach((issue, index) => {
-    if (y > 270) {
-      doc.addPage();
-      y = 10;
-    }
+        // ─── PRINT ISSUES (SHORT FORMAT) ──────────────────────
+        selectedIssues.forEach((issue, index) => {
+          if (y > 270) {
+            doc.addPage();
+            y = 10;
+          }
 
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(11);
-    doc.text(`${index + 1}. ${issue.title}`, 10, y);
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(11);
+          doc.text(`${index + 1}. ${issue.title}`, 10, y);
 
-    y += 5;
+          y += 5;
 
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(9);
+          doc.setFont("helvetica", "normal");
+          doc.setFontSize(9);
 
-    doc.text(`WCAG: ${issue.wcag}`, 10, y);
-    y += 4;
+          doc.text(`WCAG: ${issue.wcag}`, 10, y);
+          y += 4;
 
-    doc.text(`Fix: ${issue.fix}`, 10, y, { maxWidth: 180 });
+          doc.text(`Fix: ${issue.fix}`, 10, y, { maxWidth: 180 });
 
-    y += 8;
-  });
+          y += 8;
+        });
 
-  // ─── FOOTER NOTE ───────────────────────
-  if (y > 260) {
-    doc.addPage();
-    y = 10;
-  }
+        // ─── FOOTER NOTE ───────────────────────
+        if (y > 260) {
+          doc.addPage();
+          y = 10;
+        }
 
-  y += 5;
-  doc.setFontSize(9);
-  doc.text(
-    "Note: This report shows only top issues. Use the extension panel for full details.",
-    10,
-    y,
-    { maxWidth: 180 }
-  );
+        y += 5;
+        doc.setFontSize(9);
+        doc.text(
+          "Note: This report shows only top issues. Use the extension panel for full details.",
+          10,
+          y,
+          { maxWidth: 180 }
+        );
 
-  doc.save("WCAG_Report.pdf");
-}
+        doc.save("WCAG_Report.pdf");
+      }
 
       panel.innerHTML = `
         <div style="background:#fff;border-bottom:1px solid #e5e7eb;padding:16px 16px 14px">
@@ -926,7 +1355,7 @@ function initAccessibilityScanner() {
               <svg viewBox="0 0 36 36" style="width:60px;height:60px;transform:rotate(-90deg)">
                 <circle cx="18" cy="18" r="${r}" fill="none" stroke="#f3f4f6" stroke-width="3"/>
                 <circle cx="18" cy="18" r="${r}" fill="none" stroke="${color}" stroke-width="3"
-                  stroke-dasharray="${dash.toFixed(1)} ${(circ-dash).toFixed(1)}" stroke-linecap="round"/>
+                  stroke-dasharray="${dash.toFixed(1)} ${(circ - dash).toFixed(1)}" stroke-linecap="round"/>
               </svg>
               <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:${color}">${score}</div>
             </div>
@@ -943,13 +1372,13 @@ function initAccessibilityScanner() {
           </div>
           <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">
             ${PRINCIPLES.map(p => {
-              const count = principleCount[p] || 0;
-              const c = count ? PCOLORS[p] : "#9ca3af";
-              return `<div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;padding:6px 4px;text-align:center">
+        const count = principleCount[p] || 0;
+        const c = count ? PCOLORS[p] : "#9ca3af";
+        return `<div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;padding:6px 4px;text-align:center">
                 <div style="font-size:15px;font-weight:700;color:${c}">${count}</div>
                 <div style="font-size:9px;color:#9ca3af;line-height:1.3">${p}</div>
               </div>`;
-            }).join("")}
+      }).join("")}
           </div>
         </div>
         <div style="padding:8px 16px 24px" id="a11y-issues-list">
@@ -979,7 +1408,7 @@ function initAccessibilityScanner() {
           const key = "axe_" + v.id;
           if (!keyToIssue[key]) {
             let el = null;
-            try { el = document.querySelector(v.nodes[0].target[0]); } catch {}
+            try { el = document.querySelector(v.nodes[0].target[0]); } catch { }
             if (el) keyToIssue[key] = { el, title: v.help };
           }
         });
@@ -1025,6 +1454,25 @@ function initAccessibilityScanner() {
       });
       document.getElementById("a11y-close").onclick = () => panel.remove();
       document.getElementById("download-report").onclick = generatePDFReport;
+
+      // ─── WIRE AI SUGGESTION BUTTONS ───────────────────────────────────────
+      // Build issue lookup by key (deduped, first el wins)
+      const aiIssueMap = {};
+      const aiSeen = new Set();
+      issues.forEach(i => {
+        if (!aiSeen.has(i.key)) { aiSeen.add(i.key); aiIssueMap[i.key] = i; }
+      });
+
+      panel.querySelectorAll("button[data-ai-key]").forEach(btn => {
+        const key = btn.getAttribute("data-ai-key");
+        const issue = aiIssueMap[key];
+        const outputEl = panel.querySelector(`[data-ai-output="${key}"]`);
+        if (!issue || !outputEl) return;
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          showSmartSuggestion(issue, issue.el, outputEl, btn);
+        });
+      });
     }
 
     // ─── INIT ─────────────────────────────────────────────────────────────────
