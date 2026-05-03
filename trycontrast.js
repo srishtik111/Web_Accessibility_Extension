@@ -1143,43 +1143,10 @@ function initAccessibilityScanner() {
                   </div>` : ""}
                   <p style="margin:0 0 6px;color:#374151">${i.why}</p>
 
-${i.key === "COLOR_CONTRAST" && i.extra ? `
-  <div style="margin-top:8px;padding:10px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:6px">
 
-    <div style="font-size:12px;margin-bottom:6px">
-      <strong>Current contrast:</strong> ${i.extra.currentRatio}:1  
-      <span style="color:#9ca3af">(Required: ${i.extra.required})</span>
-    </div>
-
-    <div style="font-size:12px;color:#b91c1c;margin-bottom:8px">
-      ⚠️ ${i.extra.problem}
-    </div>
-
-    <div style="padding:8px;background:#ecfeff;border:1px solid #67e8f9;border-radius:6px">
-      <strong>💡 Suggested Fix:</strong><br>
-      Use color 
-      <span style="color:${i.extra.suggestedColor};font-weight:bold">
-        ${i.extra.suggestedColor}
-      </span><br>
-      New ratio: ${i.extra.newRatio}:1
-    </div>
-
-  </div>
-` : ""}
-
-${i.key !== "COLOR_CONTRAST" ? `
-  <p style="margin:0 0 8px"><strong style="color:#111827">Fix:</strong> ${i.fix}</p>
-
-  <pre style="margin:0;padding:8px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:6px;overflow-x:auto;font-size:11px;line-height:1.5;color:#1e293b;white-space:pre-wrap;word-break:break-word">
-    ${i.code}
-  </pre>
-` : ""}
                  
-                  <p style="margin:0 0 6px;font-family:monospace;font-size:11px;color:#6b7280;word-break:break-all">
-    ${i.extra}
-  </p>
+          
 
-                  ${hasEl ? `<button data-scroll-key="${i.key}" style="margin-top:8px;width:100%;padding:5px 8px;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:6px;cursor:pointer;font-size:11px;font-weight:600;color:#475569">&#x21B3; Scroll to element on page</button>` : ""}
                   <button data-ai-key="${i.key}" style="margin-top:6px;width:100%;padding:6px 8px;background:linear-gradient(135deg,#6366f1,#8b5cf6);border:none;border-radius:6px;cursor:pointer;font-size:11px;font-weight:700;color:#fff;letter-spacing:0.02em">✨ Ask AI for a specific fix</button>
                   <div data-ai-output="${i.key}" style="margin-top:6px;font-size:12px;color:#374151;line-height:1.6"></div>
                 </div>
