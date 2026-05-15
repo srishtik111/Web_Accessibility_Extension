@@ -192,6 +192,436 @@ function initAccessibilityScanner() {
       row: ["cell", "gridcell", "columnheader", "rowheader"]
     };
 
+// ───────────────── ALT TEXT AI SUGGESTION ─────────────────
+
+// function generateAltText(img) {
+
+//   let src = img.src || "";
+//   let filename = src.split("/").pop()?.split(".")[0] || "";
+
+//   filename = filename
+//     .replace(/[-_]/g, " ")
+//     .replace(/\d+/g, "")
+//     .trim();
+
+//   const useless = [
+//     "image", "img", "photo", "picture",
+//     "banner", "graphic", "logo", "icon"
+//   ];
+
+//   // Detect useless/generated filenames
+// const garbagePatterns = [
+//   /^[a-z0-9_-]{15,}$/i,
+//   /^[a-z0-9]{1,3}$/i,
+//   /gstatic/i,
+//   /googleusercontent/i,
+//   /blob/i,
+//   /sprite/i,
+//   /thumbnail/i,
+//   /pixel/i,
+//   /tracking/i,
+//   /placeholder/i,
+//   /default/i,
+//   /avatar/i
+// ];
+
+// const isGarbageFilename =
+//   garbagePatterns.some(pattern =>
+//     pattern.test(filename)
+//   );
+
+// let filenameUseful =
+//   filename &&
+//   !useless.includes(filename.toLowerCase()) &&
+//   !isGarbageFilename;
+
+//   let caption = "";
+
+//   const figure = img.closest("figure");
+
+//   if (figure) {
+//     const figcaption = figure.querySelector("figcaption");
+
+//     if (figcaption) {
+//       caption = figcaption.innerText.trim();
+//     }
+//   }
+
+//   let nearbyText = "";
+
+//   const parent = img.parentElement;
+
+//   if (parent) {
+//     nearbyText = parent.innerText
+//       .replace(/\s+/g, " ")
+//       .trim()
+//       .slice(0, 100);
+//   }
+
+//   let type = "image";
+
+//   const width = img.naturalWidth;
+//   const height = img.naturalHeight;
+
+//   if (width < 100 && height < 100) {
+//     type = "icon";
+//   }
+//   else if (width > 1000 && height < 400) {
+//     type = "banner";
+//   }
+//   else if (img.src.includes("logo")) {
+//     type = "logo";
+//   }
+
+//   let suggestion = "";
+
+//   if (caption) {
+//     suggestion = caption;
+//   }
+//   else if (filenameUseful) {
+//     const cleaned = filename
+//     .replace(/[^\w\s-]/g, "")
+//     .replace(/\b[a-zA-Z0-9]{10,}\b/g, "")
+//     .replace(/\s+/g, " ")
+//     .trim();
+
+//   if (cleaned.length > 2) {
+//     suggestion = `${type} showing ${cleaned}`;
+//   }
+//   }
+//   else if (nearbyText.length > 10) {
+//     suggestion = `${type} related to ${nearbyText}`;
+//   }
+//   else {
+
+//   const ariaLabel =
+//     img.getAttribute("aria-label") ||
+//     img.parentElement?.getAttribute("aria-label");
+
+//   if (ariaLabel && ariaLabel.length > 2) {
+//     suggestion = `${type} representing ${ariaLabel}`;
+//   }
+//   else {
+//     suggestion = `Decorative ${type}`;
+//   }
+// }
+
+//   suggestion = suggestion
+//     .replace(/\s+/g, " ")
+//     .trim();
+
+//   suggestion =
+//     suggestion.charAt(0).toUpperCase() +
+//     suggestion.slice(1);
+
+//   return suggestion;
+// }
+function generateAltText(img) {
+
+  let src = img.src || "";
+  const rect = img.getBoundingClientRect();
+
+const centerX = rect.left + rect.width / 2;
+const centerY = rect.top + rect.height / 2;
+
+  // Better filename extraction
+  let filename = "";
+
+  try {
+
+    const url = new URL(src);
+
+    filename = url.pathname
+      .split("/")
+      .pop() || "";
+
+    filename = filename
+      .replace(/\.[^.]+$/, "")
+      .replace(/[-_]/g, " ")
+      .trim();
+
+  } catch {
+    filename = "";
+  }
+
+  // Remove garbage filenames
+  const garbagePatterns = [
+    /^[a-z0-9]{1,3}$/i,
+    /^[a-z0-9_-]{12,}$/i,
+    /gstatic/i,
+    /googleusercontent/i,
+    /blob/i,
+    /sprite/i,
+    /tracking/i,
+    /pixel/i,
+    /placeholder/i,
+    /default/i,
+    /avatar/i,
+    /logo/i,
+    /icon/i
+  ];
+
+  const isGarbage =
+    garbagePatterns.some(p => p.test(filename));
+
+
+
+  // ───────── POSITION-BASED TEXT DETECTION ─────────
+
+let nearbyText = "";
+
+function cleanText(text) {
+
+  return (text || "")
+    .replace(/\s+/g, " ")
+    .replace(/[^\w\s]/g, "")
+    .trim();
+}
+
+// Find nearby visible text elements
+const textCandidates = Array.from(
+  document.querySelectorAll(
+    "span, div, p, a, button, h1, h2, h3, h4"
+  )
+);
+
+let bestMatch = "";
+let bestDistance = Infinity;
+
+textCandidates.forEach(el => {
+
+  const text =
+    cleanText(el.innerText);
+
+  if (
+    !text ||
+    text.length < 2 ||
+    text.length > 50
+  ) return;
+
+  const r = el.getBoundingClientRect();
+
+  // Ignore invisible
+  if (
+    r.width === 0 ||
+    r.height === 0
+  ) return;
+
+  const x = r.left + r.width / 2;
+  const y = r.top + r.height / 2;
+
+  const distance =
+    Math.hypot(centerX - x, centerY - y);
+
+  // Closest nearby text wins
+  if (distance < bestDistance) {
+
+    bestDistance = distance;
+    bestMatch = text;
+  }
+});
+
+nearbyText = bestMatch;
+
+  // Figure caption
+  let caption = "";
+
+  const figure = img.closest("figure");
+
+  if (figure) {
+    const figcaption =
+      figure.querySelector("figcaption");
+
+    if (figcaption) {
+      caption = figcaption.innerText.trim();
+    }
+  }
+
+  // Detect type
+  let type = "image";
+
+  if (img.width < 80 && img.height < 80) {
+    type = "icon";
+  }
+
+  if (img.src.toLowerCase().includes("logo")) {
+    type = "logo";
+  }
+
+  // Build suggestion
+  let suggestion = "";
+
+  if (caption) {
+    suggestion = caption;
+  }
+
+  else if (
+    filename &&
+    !isGarbage &&
+    filename.length > 3
+  ) {
+
+    suggestion =
+      `${type} showing ${filename}`;
+  }
+  else if (
+  nearbyText &&
+  nearbyText.length > 3
+) {
+
+  const text = nearbyText.toLowerCase();
+
+// ───────── SMART CONTEXT DETECTION ─────────
+
+const lowerSrc = (img.src || "").toLowerCase();
+const lowerId = (img.id || "").toLowerCase();
+const lowerClass = (img.className || "").toLowerCase();
+const lowerAlt = (img.alt || "").toLowerCase();
+
+const context = (
+  nearbyText + " " +
+  lowerSrc + " " +
+  lowerId + " " +
+  lowerClass + " " +
+  lowerAlt
+).toLowerCase();
+
+
+// ───── IRCTC LOGO ─────
+if (
+  context.includes("irctc") &&
+  (
+    context.includes("logo") ||
+    context.includes("rail")
+  )
+) {
+
+  suggestion = "IRCTC railway logo";
+}
+
+
+// ───── DEALS BANNER ─────
+else if (
+  context.includes("deal")
+) {
+
+  suggestion = "IRCTC promotional deals banner";
+}
+
+
+// ───── ASK DISHA ─────
+else if (
+  context.includes("disha")
+) {
+
+  suggestion = "AskDisha AI assistant icon";
+}
+
+
+// ───── WHATSAPP ─────
+else if (
+  context.includes("whatsapp")
+) {
+
+  suggestion = "IRCTC WhatsApp support icon";
+}
+
+
+// ───── KOO ICON ─────
+else if (
+  context.includes("koo")
+) {
+
+  suggestion = "Koo social media icon";
+}
+
+
+// ───── TICKET / BOOKING ─────
+else if (
+  context.includes("book") ||
+  context.includes("ticket")
+) {
+
+  suggestion = "Train ticket booking illustration";
+}
+
+
+// ───── TRAVEL ADS ─────
+else if (
+  context.includes("travel") ||
+  context.includes("tour") ||
+  context.includes("hotel") ||
+  context.includes("flight")
+) {
+
+  suggestion = "Travel and tourism promotional banner";
+}
+
+
+// ───── HOME / FURNITURE ADS ─────
+else if (
+  context.includes("home") ||
+  context.includes("kitchen") ||
+  context.includes("furniture") ||
+  context.includes("bedroom")
+) {
+
+  suggestion = "Home furnishing promotional banner";
+}
+
+
+// ───── ARIA LABEL DETECTION ─────
+else {
+
+  const aria =
+    img.getAttribute("aria-label") ||
+    img.parentElement?.getAttribute("aria-label");
+
+  if (aria && aria.length > 2) {
+
+    suggestion =
+      `${type} representing ${aria}`;
+  }
+
+  else {
+
+    // Clean nearby text
+    const cleaned = nearbyText
+      .replace(/[^\w\s]/g, "")
+      .replace(/\b[a-zA-Z0-9]{10,}\b/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 40);
+
+    if (cleaned.length > 3) {
+
+      suggestion =
+        `${type} related to ${cleaned}`;
+
+    } else {
+
+      suggestion =
+        `Decorative ${type}`;
+    }
+  }
+}
+  
+
+
+
+  // Cleanup
+  suggestion = suggestion
+    .replace(/\s+/g, " ")
+    .trim();
+
+  // Capitalize
+  suggestion =
+    suggestion.charAt(0).toUpperCase() +
+    suggestion.slice(1);
+
+  return suggestion;
+}
+
     // ─── COLOUR UTILS ──────────────────────────────────────────────────────────
     function parseBgColor(el) {
       let node = el;
@@ -772,14 +1202,128 @@ function initAccessibilityScanner() {
       if (el) highlight(el, issueColors[def.severity] || "#6b7280", def.fix);
     }
 
-    // ─── ─────────────────────────────────────────────
     function checkImages() {
-      document.querySelectorAll("img").forEach(el => {
-        if (!isVisible(el)) return;
-        if (!el.hasAttribute("alt")) addIssue("IMG_ALT", el);
-        else if (el.alt && /\.(jpe?g|png|gif|svg|webp|bmp)$/i.test(el.alt.trim()))
-          addIssue("IMG_ALT_FILENAME", el, `alt="${el.alt}"`);
-      });
+       const processedImages = new Set();
+
+      // ───────────────── IMAGE ALT CHECK ─────────────────
+      document.querySelectorAll("img").forEach(img => {
+
+  // Create unique identifier
+  const identifier =
+    (img.src || "") +
+    "|" +
+    (img.alt || "") +
+    "|" +
+    img.width +
+    "x" +
+    img.height;
+
+  // Skip duplicates
+  if (processedImages.has(identifier)) {
+    return;
+  }
+
+  processedImages.add(identifier);
+
+  // Skip invisible images
+  const style = window.getComputedStyle(img);
+
+  if (
+    style.display === "none" ||
+    style.visibility === "hidden" ||
+    img.width < 5 ||
+    img.height < 5
+  ) {
+    return;
+  }
+
+  const alt = img.getAttribute("alt");
+
+  // Missing alt text
+  if (!alt || alt.trim() === "") {
+
+    const suggestedAlt = generateAltText(img);
+
+    issues.push({
+      key: "img_alt_" + Math.random(),
+      principle: "Perceivable",
+      severity: "moderate",
+      title: "Image missing alt text",
+      wcag: "1.1.1",
+      why: "Images should include descriptive alt text for screen readers.",
+      fix: "Add meaningful alt text describing the image.",
+      suggestedAlt,
+      el: img
+    });
+  }
+
+  // Bad filename-style alt text
+  else if (
+    /\.(jpg|jpeg|png|gif|webp)$/i.test(alt) ||
+    alt.toLowerCase().includes("img")
+  ) {
+
+    const suggestedAlt = generateAltText(img);
+
+    issues.push({
+      key: "img_alt_bad_" + Math.random(),
+      principle: "Perceivable",
+      severity: "moderate",
+      title: "Image alt text is not descriptive",
+      wcag: "1.1.1",
+      why: "Alt text should meaningfully describe the image.",
+      fix: "Replace filename-like alt text with a descriptive sentence.",
+      suggestedAlt,
+      el: img
+    });
+  }
+
+});
+
+// document.querySelectorAll("img").forEach(img => {
+
+//   const alt = img.getAttribute("alt");
+
+//   // Missing alt text
+//   if (!alt || alt.trim() === "") {
+
+//     const suggestedAlt = generateAltText(img);
+
+//     issues.push({
+//       key: "img_alt_" + Math.random(),
+//       principle: "Perceivable",
+//       severity: "moderate",
+//       title: "Image missing alt text",
+//       wcag: "1.1.1",
+//       why: "Images should include descriptive alt text for screen readers.",
+//       fix: "Add meaningful alt text describing the image.",
+//       suggestedAlt,
+//       el: img
+//     });
+//   }
+
+//   // Bad alt text like filenames
+//   else if (
+//     /\.(jpg|jpeg|png|gif|webp)$/i.test(alt) ||
+//     alt.toLowerCase().includes("img")
+//   ) {
+
+//     const suggestedAlt = generateAltText(img);
+
+//     issues.push({
+//       key: "img_alt_bad_" + Math.random(),
+//       principle: "Perceivable",
+//       severity: "moderate",
+//       title: "Image alt text is not descriptive",
+//       wcag: "1.1.1",
+//       why: "Alt text should meaningfully describe the image.",
+//       fix: "Replace filename-like alt text with a descriptive sentence.",
+//       suggestedAlt,
+//       el: img
+//     });
+//   }
+
+// });
     }
 
     function checkMedia() {
@@ -1142,6 +1686,21 @@ function initAccessibilityScanner() {
                     <code style="font-size:10px;margin-left:4px">&lt;${i.el.tagName.toLowerCase()}${i.el.id ? ' id="' + i.el.id + '"' : ""}${i.el.className && typeof i.el.className === "string" ? ' class="' + i.el.className.trim().split(/\s+/).slice(0, 2).join(" ") + '"' : ""}&gt;</code>
                   </div>` : ""}
                   <p style="margin:0 0 6px;color:#374151">${i.why}</p>
+                  ${i.suggestedAlt ? `
+  <div style="
+    margin-top:8px;
+    padding:8px;
+    background:#eef2ff;
+    border-left:4px solid #6366f1;
+    border-radius:6px;
+    font-size:11px;
+    color:#312e81;
+    line-height:1.5
+  ">
+    <strong>Suggested Alt Text:</strong><br>
+    ${i.suggestedAlt}
+  </div>
+` : ""}
 
 
                  
