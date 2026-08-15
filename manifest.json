@@ -3,9 +3,9 @@
 
 {
   "manifest_version": 3,
-  "name": "Accessibility Scanner",
+  "name": "test",
   "version": "1.0",
-  "description": "WCAG accessibility scanner with ON/OFF toggle",
+  "description": "Test",
   "permissions": ["storage", "tabs"],
   "background": {
     "service_worker": "background.js"

@@ -607,7 +607,7 @@ else {
 }
   
 
-
+}
 
   // Cleanup
   suggestion = suggestion
@@ -1203,128 +1203,181 @@ else {
     }
 
     function checkImages() {
-       const processedImages = new Set();
 
-      // ───────────────── IMAGE ALT CHECK ─────────────────
-      document.querySelectorAll("img").forEach(img => {
+  const processedImages = new Set();
 
-  // Create unique identifier
-  const identifier =
-    (img.src || "") +
-    "|" +
-    (img.alt || "") +
-    "|" +
-    img.width +
-    "x" +
-    img.height;
+  document.querySelectorAll("img").forEach(img => {
 
-  // Skip duplicates
-  if (processedImages.has(identifier)) {
-    return;
-  }
+    // ───── Skip invisible images ─────
+    const style = window.getComputedStyle(img);
 
-  processedImages.add(identifier);
-
-  // Skip invisible images
-  const style = window.getComputedStyle(img);
-
-  if (
-    style.display === "none" ||
-    style.visibility === "hidden" ||
-    img.width < 5 ||
-    img.height < 5
-  ) {
-    return;
-  }
-
-  const alt = img.getAttribute("alt");
-
-  // Missing alt text
-  if (!alt || alt.trim() === "") {
-
-    const suggestedAlt = generateAltText(img);
-
-    issues.push({
-      key: "img_alt_" + Math.random(),
-      principle: "Perceivable",
-      severity: "moderate",
-      title: "Image missing alt text",
-      wcag: "1.1.1",
-      why: "Images should include descriptive alt text for screen readers.",
-      fix: "Add meaningful alt text describing the image.",
-      suggestedAlt,
-      el: img
-    });
-  }
-
-  // Bad filename-style alt text
-  else if (
-    /\.(jpg|jpeg|png|gif|webp)$/i.test(alt) ||
-    alt.toLowerCase().includes("img")
-  ) {
-
-    const suggestedAlt = generateAltText(img);
-
-    issues.push({
-      key: "img_alt_bad_" + Math.random(),
-      principle: "Perceivable",
-      severity: "moderate",
-      title: "Image alt text is not descriptive",
-      wcag: "1.1.1",
-      why: "Alt text should meaningfully describe the image.",
-      fix: "Replace filename-like alt text with a descriptive sentence.",
-      suggestedAlt,
-      el: img
-    });
-  }
-
-});
-
-// document.querySelectorAll("img").forEach(img => {
-
-//   const alt = img.getAttribute("alt");
-
-//   // Missing alt text
-//   if (!alt || alt.trim() === "") {
-
-//     const suggestedAlt = generateAltText(img);
-
-//     issues.push({
-//       key: "img_alt_" + Math.random(),
-//       principle: "Perceivable",
-//       severity: "moderate",
-//       title: "Image missing alt text",
-//       wcag: "1.1.1",
-//       why: "Images should include descriptive alt text for screen readers.",
-//       fix: "Add meaningful alt text describing the image.",
-//       suggestedAlt,
-//       el: img
-//     });
-//   }
-
-//   // Bad alt text like filenames
-//   else if (
-//     /\.(jpg|jpeg|png|gif|webp)$/i.test(alt) ||
-//     alt.toLowerCase().includes("img")
-//   ) {
-
-//     const suggestedAlt = generateAltText(img);
-
-//     issues.push({
-//       key: "img_alt_bad_" + Math.random(),
-//       principle: "Perceivable",
-//       severity: "moderate",
-//       title: "Image alt text is not descriptive",
-//       wcag: "1.1.1",
-//       why: "Alt text should meaningfully describe the image.",
-//       fix: "Replace filename-like alt text with a descriptive sentence.",
-//       suggestedAlt,
-//       el: img
-//     });
-//   }
-
-// });
+    if (
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      img.width < 5 ||
+      img.height < 5
+    ) {
+      return;
     }
+
+    // ───── Skip decorative ARIA images ─────
+    const role = img.getAttribute("role");
+    const ariaHidden = img.getAttribute("aria-hidden");
+
+    if (
+      role === "presentation" ||
+      role === "none" ||
+      ariaHidden === "true"
+    ) {
+      return;
+    }
+
+    // ───── Skip decorative/small UI images ─────
+
+    const parentTag =
+      img.parentElement?.tagName?.toLowerCase();
+
+    // Use naturalWidth/naturalHeight as fallback for CSS-scaled images
+    const imgW = img.naturalWidth  || img.width;
+    const imgH = img.naturalHeight || img.height;
+
+    const src =
+      (img.src || "").toLowerCase();
+
+    const className =
+      (typeof img.className === "string" ? img.className : "").toLowerCase();
+
+    const id =
+      (img.id || "").toLowerCase();
+
+    // Also check parent element class/id for social-row context
+    const parentClass =
+      (typeof img.parentElement?.className === "string"
+        ? img.parentElement.className : "").toLowerCase();
+
+    const context =
+      src + " " + className + " " + id + " " + parentClass;
+
+    // Skip small images/icons (use natural dimensions to catch CSS-scaled icons)
+    if (imgW < 80 || imgH < 80) {
+      return;
+    }
+
+    // Skip logos/icons/buttons/socials — extended list covers IRCTC social row
+    // Use word-boundary regex so short tokens like "li" or "tw" don't
+    // accidentally match inside unrelated URL segments (e.g. "public", "twitter-card").
+    const decorativeKeywords = [
+      // matched as substrings (long enough to be unambiguous)
+      "logo", "icon", "sprite", "loader", "tracking", "pixel",
+      "placeholder", "avatar", "social", "share",
+      "facebook", "twitter", "youtube", "instagram", "linkedin",
+      "telegram", "whatsapp", "pinterest", "koo", "snapchat",
+      "tumblr", "sharechat", "dailyhunt",
+      "button", "arrow", "close",
+      "badge", "ribbon"
+    ];
+    // Short tokens matched only at word boundaries to avoid false positives
+    const decorativeShortTokens = /\b(btn|menu|seal|stamp|tag|fb|yt|ig|tw|buzz)\b/;
+
+    if (
+      decorativeKeywords.some(k => context.includes(k)) ||
+      decorativeShortTokens.test(context)
+    ) {
+      return;
+    }
+
+    // Skip images whose immediate ancestor is an <a> or <button>
+    // Also skip images inside <li> elements that are themselves inside
+    // a social / share / connect row (covers IRCTC-style social icon lists)
+    if (
+      parentTag === "button" ||
+      parentTag === "a" ||
+      (parentTag === "li" &&
+        (img.closest("[class*='social']") ||
+         img.closest("[class*='share']")  ||
+         img.closest("[class*='connect']")))
+    ) {
+      return;
+    }
+
+    // Skip repeated slider/banner ads
+    if (
+      img.closest(".carousel") ||
+      img.closest(".slider")   ||
+      img.closest(".swiper")   ||
+      img.closest(".slick-slider")
+    ) {
+      return;
+    }
+
+    // ───── Skip decorative filenames ─────
+    // (src is already defined above — no duplicate declaration)
+    const decorativePatterns = [
+      "icon", "logo", "sprite", "loader",
+      "tracking", "pixel", "placeholder", "avatar"
+    ];
+
+    if (decorativePatterns.some(p => src.includes(p))) {
+      return;
+    }
+
+    // ───── Prevent duplicate reports ─────
+    const identifier = img.src;
+
+    if (processedImages.has(identifier)) {
+      return;
+    }
+
+    processedImages.add(identifier);
+
+    const alt = img.getAttribute("alt");
+
+    // ───── Missing alt ─────
+    if (
+  alt === null ||
+  (alt.trim() === "" && imgW > 120 && imgH > 120)
+) {
+
+      const suggestedAlt = generateAltText(img);
+      const stableKey = "img_alt_" + btoa(encodeURIComponent(img.src.slice(-40))).replace(/[^a-z0-9]/gi,"").slice(0,24);
+
+      issues.push({
+        key: stableKey,
+        principle: "Perceivable",
+        severity: "moderate",
+        title: "Image missing alt text",
+        wcag: "1.1.1",
+        why: "Images should include descriptive alt text for screen readers.",
+        fix: "Add meaningful alt text describing the image.",
+        suggestedAlt,
+        el: img
+      });
+    }
+
+    // ───── Bad alt text ─────
+    else if (
+      /\.(jpg|jpeg|png|gif|webp)$/i.test(alt) ||
+      alt.toLowerCase().includes("img")
+    ) {
+
+      const suggestedAlt =
+        generateAltText(img);
+
+      issues.push({
+        key: "img_alt_bad_" + btoa(encodeURIComponent(img.src.slice(-40))).replace(/[^a-z0-9]/gi,"").slice(0,24),
+        principle: "Perceivable",
+        severity: "moderate",
+        title: "Image alt text is not descriptive",
+        wcag: "1.1.1",
+        why: "Alt text should meaningfully describe the image.",
+        fix: "Replace filename-like alt text with a descriptive sentence.",
+        suggestedAlt,
+        el: img
+      });
+    }
+
+  });
+}
 
     function checkMedia() {
       document.querySelectorAll("video").forEach(el => {
